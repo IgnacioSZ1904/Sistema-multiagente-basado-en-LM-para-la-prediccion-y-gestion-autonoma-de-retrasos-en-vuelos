@@ -58,10 +58,11 @@ pip install -r requirements.txt
 
 copy .env.example .env
 
+python scripts\sort_parquet.py
 python data\data_ingestion.py
 ```
 
-`data_ingestion.py` valida `data/Flight_Delay.parquet` y construye `data/analytical_db.duckdb`, la base de datos que consultan las tools de los agentes. Es un paso único: solo hace falta repetirlo si cambia el dataset.
+`sort_parquet.py` reordena el Parquet por ciudad de origen y mes, para que las consultas de un vuelo concreto lean solo los bloques que necesitan (de ~750 ms a ~30 ms). `data_ingestion.py` lo valida y construye `data/analytical_db.duckdb` (~2 MB): una vista `flights` sobre el Parquet, sin copiarlo, y tablas agregadas para las consultas generales (de 70-300 ms a 1-3 ms). Ver `docs/features/B4-datos-vista-agregados/`. Es un paso único: solo hace falta repetirlo si cambia el dataset o se mueve el proyecto de carpeta (la vista guarda la ruta absoluta del Parquet).
 
 Con la base de datos ya creada, entrena el modelo predictivo de retrasos (evolutivo `prediccion-ml-real`):
 

@@ -9,13 +9,14 @@ No es una tool del agente: es un dato de referencia estático para la UI,
 igual que history_service.py alimenta el panel de estado. Los datos no
 cambian entre ingestas (ver data/data_ingestion.py), así que el resultado
 se cachea en memoria de proceso tras el primer cálculo.
+
+Lee la tabla precalculada `agg_route` (una fila por ruta) en lugar de
+hacer un DISTINCT sobre `flights` (evolutivo B4-datos-vista-agregados).
 """
 
 from __future__ import annotations
 
-import duckdb
-
-from config.settings import Settings
+from config import db
 
 _cache: dict[str, object] | None = None
 
@@ -29,18 +30,17 @@ def get_routes() -> dict[str, object]:
 
 
 def _load_routes() -> dict[str, object]:
-    with duckdb.connect(Settings.DB_PATH, read_only=True) as con:
-        rows = con.execute(
-            """
-            SELECT DISTINCT OriginCityName AS origin, DestCityName AS destination
-            FROM flights
-            WHERE OriginCityName IS NOT NULL AND DestCityName IS NOT NULL
-            """
-        ).fetchall()
+    rows = db.query(
+        """
+        SELECT origin, destination
+        FROM agg_route
+        WHERE origin IS NOT NULL AND destination IS NOT NULL
+        """
+    )
 
     routes: dict[str, set[str]] = {}
-    for origin, destination in rows:
-        routes.setdefault(origin, set()).add(destination)
+    for row in rows:
+        routes.setdefault(row["origin"], set()).add(row["destination"])
 
     sorted_routes = {origin: sorted(destinations) for origin, destinations in routes.items()}
     origins = sorted(sorted_routes.keys())

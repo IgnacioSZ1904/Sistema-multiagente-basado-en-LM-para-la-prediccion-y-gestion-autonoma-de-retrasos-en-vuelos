@@ -4,10 +4,16 @@ tools/analytical_tools.py
 Herramientas LangChain del agente analítico.
 
 Cada función está decorada con @tool para que LangChain pueda
-invocarla de forma autónoma. Todas ejecutan SQL sobre la tabla
-`flights` de analytical_db.duckdb y devuelven JSON serializable.
+invocarla de forma autónoma. Todas devuelven JSON serializable.
 
-Columnas disponibles en `flights`:
+Desde B4-datos-vista-agregados:
+  - Las consultas generales (top aeropuertos/aerolíneas/rutas, por mes,
+    por hora y causas) leen tablas `agg_*` precalculadas, de una fila
+    por grupo. Las construye `data/data_ingestion.py::build_schema`.
+  - Las consultas de un vuelo concreto leen la vista `flights` (el
+    Parquet completo), filtrando por ruta, mes y hora.
+
+Columnas disponibles en la vista `flights`:
   Year, Month, DayofMonth, FlightDate
   Marketing_Airline_Network, OriginCityName, DestCityName
   CRSDepTime, DepTime, DepDelay, DepDelayMinutes
@@ -21,35 +27,11 @@ Columnas disponibles en `flights`:
 from __future__ import annotations
 
 import json
-from typing import Optional
 
-import duckdb
 from langchain_core.tools import tool
 
+from config.db import query
 from config.settings import Settings
-
-
-# ---------------------------------------------------------------------------
-# Utilidad interna
-# ---------------------------------------------------------------------------
-
-def _query(sql: str, params: Optional[dict] = None) -> list[dict]:
-    """
-    Ejecuta SQL y devuelve lista de dicts. Conexión de solo lectura.
-
-    Los valores variables NUNCA se interpolan en `sql`: se pasan en
-    `params` y se referencian con marcadores `$nombre` (evolutivo
-    B1-sql-parametrizado). DuckDB los trata siempre como datos, nunca
-    como código, lo que impide la inyección SQL desde argumentos
-    generados por el LLM.
-    """
-    with duckdb.connect(Settings.DB_PATH, read_only=True) as con:
-        rel = con.execute(sql, params or {})
-        # rel.description can be None for statements that return no columns
-        if rel.description is None:
-            return []
-        cols = [d[0] for d in rel.description]
-        return [dict(zip(cols, row)) for row in rel.fetchall()]
 
 
 # ---------------------------------------------------------------------------
@@ -69,23 +51,15 @@ def get_top_delay_airports(limit: int = 10) -> str:
     """
     sql = """
         SELECT
-            OriginCityName                                  AS origin,
-            ROUND(AVG(DepDelayMinutes), 2)                  AS avg_dep_delay_min,
-            COUNT(*)                                         AS total_flights,
-            ROUND(
-                100.0 * SUM(CASE WHEN DepDelayMinutes > $threshold
-                                 THEN 1 ELSE 0 END) / COUNT(*), 2
-            )                                               AS pct_delayed
-        FROM flights
-        WHERE DepDelayMinutes IS NOT NULL
-        GROUP BY OriginCityName
+            origin,
+            ROUND(dep_delay_sum / n_flights, 2)             AS avg_dep_delay_min,
+            n_flights                                       AS total_flights,
+            ROUND(100.0 * n_delayed / n_flights, 2)         AS pct_delayed
+        FROM agg_airport
         ORDER BY avg_dep_delay_min DESC
         LIMIT $limit
     """
-    return json.dumps(
-        _query(sql, {"limit": limit, "threshold": Settings.DELAY_THRESHOLD_MINUTES}),
-        ensure_ascii=False,
-    )
+    return json.dumps(query(sql, {"limit": limit}), ensure_ascii=False)
 
 
 @tool
@@ -101,23 +75,15 @@ def get_top_delay_airlines(limit: int = 10) -> str:
     """
     sql = """
         SELECT
-            Marketing_Airline_Network                       AS airline,
-            ROUND(AVG(ArrDelayMinutes), 2)                  AS avg_arr_delay_min,
-            COUNT(*)                                         AS total_flights,
-            ROUND(
-                100.0 * SUM(CASE WHEN ArrDelayMinutes > $threshold
-                                 THEN 1 ELSE 0 END) / COUNT(*), 2
-            )                                               AS pct_delayed
-        FROM flights
-        WHERE ArrDelayMinutes IS NOT NULL
-        GROUP BY Marketing_Airline_Network
+            airline,
+            ROUND(arr_delay_sum / n_flights, 2)             AS avg_arr_delay_min,
+            n_flights                                       AS total_flights,
+            ROUND(100.0 * n_delayed / n_flights, 2)         AS pct_delayed
+        FROM agg_airline
         ORDER BY avg_arr_delay_min DESC
         LIMIT $limit
     """
-    return json.dumps(
-        _query(sql, {"limit": limit, "threshold": Settings.DELAY_THRESHOLD_MINUTES}),
-        ensure_ascii=False,
-    )
+    return json.dumps(query(sql, {"limit": limit}), ensure_ascii=False)
 
 
 @tool
@@ -133,18 +99,16 @@ def get_top_delay_routes(limit: int = 10) -> str:
     """
     sql = """
         SELECT
-            OriginCityName                                  AS origin,
-            DestCityName                                    AS destination,
-            ROUND(AVG(ArrDelayMinutes), 2)                  AS avg_arr_delay_min,
-            COUNT(*)                                         AS total_flights
-        FROM flights
-        WHERE ArrDelayMinutes IS NOT NULL
-        GROUP BY OriginCityName, DestCityName
-        HAVING COUNT(*) > 100
+            origin,
+            destination,
+            ROUND(arr_delay_sum / n_arr, 2)                 AS avg_arr_delay_min,
+            n_arr                                           AS total_flights
+        FROM agg_route
+        WHERE n_arr > 100
         ORDER BY avg_arr_delay_min DESC
         LIMIT $limit
     """
-    return json.dumps(_query(sql, {"limit": limit}), ensure_ascii=False)
+    return json.dumps(query(sql, {"limit": limit}), ensure_ascii=False)
 
 
 @tool
@@ -157,15 +121,13 @@ def get_delay_by_month() -> str:
     """
     sql = """
         SELECT
-            Month                                           AS month,
-            ROUND(AVG(ArrDelayMinutes), 2)                  AS avg_arr_delay_min,
-            COUNT(*)                                         AS total_flights
-        FROM flights
-        WHERE ArrDelayMinutes IS NOT NULL
-        GROUP BY Month
-        ORDER BY Month
+            month,
+            ROUND(arr_delay_sum / n_flights, 2)             AS avg_arr_delay_min,
+            n_flights                                       AS total_flights
+        FROM agg_month
+        ORDER BY month
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(query(sql), ensure_ascii=False)
 
 
 @tool
@@ -180,17 +142,13 @@ def get_delay_by_hour() -> str:
     """
     sql = """
         SELECT
-            (CRSDepTime // 100)               AS hour,
-            ROUND(AVG(DepDelayMinutes), 2)                  AS avg_dep_delay_min,
-            COUNT(*)                                         AS total_flights
-        FROM flights
-        WHERE DepDelayMinutes IS NOT NULL
-          AND CRSDepTime IS NOT NULL
-          AND CRSDepTime BETWEEN 0 AND 2359
-        GROUP BY hour
+            hour,
+            ROUND(dep_delay_sum / n_flights, 2)             AS avg_dep_delay_min,
+            n_flights                                       AS total_flights
+        FROM agg_hour
         ORDER BY hour
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(query(sql), ensure_ascii=False)
 
 
 @tool
@@ -206,13 +164,8 @@ def get_delay_causes_breakdown() -> str:
     """
     sql = """
         WITH totals AS (
-            SELECT
-                SUM(CarrierDelay)       AS carrier,
-                SUM(WeatherDelay)       AS weather,
-                SUM(NASDelay)           AS nas,
-                SUM(SecurityDelay)      AS security,
-                SUM(LateAircraftDelay)  AS late_aircraft
-            FROM flights
+            SELECT carrier, weather, nas, security, late_aircraft
+            FROM agg_causes
         ),
         grand AS (
             SELECT (carrier + weather + nas + security + late_aircraft) AS total
@@ -236,7 +189,7 @@ def get_delay_causes_breakdown() -> str:
         FROM totals, grand
         ORDER BY pct DESC
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(query(sql), ensure_ascii=False)
 
 
 @tool
@@ -323,7 +276,7 @@ def get_flight_historical_stats(
              FROM causes)                       AS dominant_delay_cause
         FROM base b
     """
-    rows = _query(sql, {
+    rows = query(sql, {
         "airline": airline,
         "origin": origin,
         "destination": destination,
@@ -389,7 +342,7 @@ def get_cascade_risk_context(
         ORDER BY avg_late_aircraft_delay_min DESC
         LIMIT 10
     """
-    return json.dumps(_query(sql, {
+    return json.dumps(query(sql, {
         "origin": origin,
         "month": month,
         "window_start": window_start,

@@ -5,7 +5,9 @@ Fixtures compartidas por toda la suite de tests de SGIDA.
 
 Incluye, entre otras:
   - `_test_database`: crea una DuckDB temporal a partir de la muestra
-    real `tests/fixtures/flights_sample.parquet` y apunta
+    real `tests/fixtures/flights_sample.parquet`, con el mismo esquema
+    que la BD real (`build_schema`: vista `flights` + tablas `agg_*`,
+    evolutivo B4-datos-vista-agregados), y apunta
     `Settings.DB_PATH` a ella durante toda la suite (evolutivo
     B3-ci-github-actions). Así los tests `requires_db` dan el mismo
     resultado en cualquier máquina (tu PC o CI) y no necesitan el
@@ -26,7 +28,9 @@ from unittest.mock import patch
 import duckdb
 import pytest
 
+from config import db
 from config.settings import Settings
+from data.data_ingestion import build_schema
 from graph.state import (
     AnalyticsResult,
     DelayPrediction,
@@ -46,10 +50,10 @@ SAMPLE_PARQUET = Path(__file__).resolve().parent / "fixtures" / "flights_sample.
 @pytest.fixture(scope="session", autouse=True)
 def _test_database(tmp_path_factory):
     """
-    Construye una DuckDB temporal con la tabla `flights` a partir de la
-    muestra y redirige `Settings.DB_PATH` a ella. Las tools leen
-    `Settings.DB_PATH` en cada consulta, así que no hay que tocarlas.
-    Al terminar la suite se restaura la ruta original.
+    Construye una DuckDB temporal con `build_schema()` a partir de la
+    muestra y redirige `Settings.DB_PATH` a ella. `config/db.py` abre la
+    conexión según `Settings.DB_PATH`, así que no hay que tocar las tools.
+    Al terminar la suite se cierran las conexiones y se restaura la ruta.
     """
     if not SAMPLE_PARQUET.exists():
         yield None
@@ -57,14 +61,12 @@ def _test_database(tmp_path_factory):
 
     db_path = tmp_path_factory.mktemp("db") / "test_flights.duckdb"
     with duckdb.connect(str(db_path)) as con:
-        con.execute(
-            "CREATE TABLE flights AS SELECT * FROM read_parquet($path)",
-            {"path": str(SAMPLE_PARQUET)},
-        )
+        build_schema(con, SAMPLE_PARQUET, Settings.DELAY_THRESHOLD_MINUTES)
 
     original = Settings.DB_PATH
     Settings.DB_PATH = str(db_path)
     yield db_path
+    db.close_all()
     Settings.DB_PATH = original
 
 

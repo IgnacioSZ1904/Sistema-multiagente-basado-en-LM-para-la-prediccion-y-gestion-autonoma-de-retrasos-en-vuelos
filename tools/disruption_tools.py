@@ -23,34 +23,11 @@ acciones. Todas las herramientas de este módulo son de solo lectura.
 from __future__ import annotations
 
 import json
-from typing import Optional
 
-import duckdb
 from langchain_core.tools import tool
 
+from config.db import query
 from config.settings import Settings
-
-
-# ---------------------------------------------------------------------------
-# Utilidad interna
-# ---------------------------------------------------------------------------
-
-def _query(sql: str, params: Optional[dict] = None) -> list[dict]:
-    """
-    Ejecuta SQL de solo lectura y devuelve lista de dicts.
-
-    Los valores variables se pasan en `params` con marcadores `$nombre`,
-    nunca interpolados en `sql` (evolutivo B1-sql-parametrizado).
-    """
-    with duckdb.connect(Settings.DB_PATH, read_only=True) as con:
-        rel = con.execute(sql, params or {})
-        # rel.description can be None for some DuckDB query results
-        # (e.g., when there are no columns). Guard against that to
-        # avoid 'NoneType' not iterable errors.
-        if not rel.description:
-            return []
-        cols = [d[0] for d in rel.description]
-        return [dict(zip(cols, row)) for row in rel.fetchall()]
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +89,7 @@ def find_alternative_flights(
         ORDER BY reliability_pct DESC, avg_arr_delay_min ASC
         LIMIT 8
     """
-    return json.dumps(_query(sql, {
+    return json.dumps(query(sql, {
         "origin": origin,
         "destination": destination,
         "dep_hour": dep_hour,
@@ -159,7 +136,7 @@ def estimate_affected_passengers(
           AND DestCityName              = $destination
           AND Month                     = $month
     """
-    rows = _query(sql, {
+    rows = query(sql, {
         "airline": airline,
         "origin": origin,
         "destination": destination,
@@ -209,7 +186,7 @@ def get_airport_ground_activity(origin: str, scheduled_dep: int) -> str:
           AND (CRSDepTime // 100) = $dep_hour
           AND TaxiOut IS NOT NULL
     """
-    rows = _query(sql, {"origin": origin, "dep_hour": dep_hour})
+    rows = query(sql, {"origin": origin, "dep_hour": dep_hour})
     # `hour` es el propio valor de entrada: se añade en Python en vez de
     # pedírselo a la base de datos (primero, para conservar el orden de
     # campos del JSON anterior).

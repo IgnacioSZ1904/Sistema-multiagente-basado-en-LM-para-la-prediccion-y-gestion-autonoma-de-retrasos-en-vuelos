@@ -4,6 +4,9 @@ tests/unit/test_routes_service.py
 Tests de backend/app/services/routes_service.py contra un fichero DuckDB
 temporal y pequeño (no el dataset real de 30M filas), para poder verificar
 de forma determinista deduplicación, orden alfabético y cacheo en memoria.
+
+Desde B4-datos-vista-agregados el servicio lee `agg_route` (una fila por
+ruta, construida con un GROUP BY), así que la fixture crea esa tabla.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import duckdb
 import pytest
 
 from backend.app.services import routes_service
+from config import db
 from config.settings import Settings
 
 
@@ -30,12 +34,19 @@ def small_flights_db(tmp_path, monkeypatch):
             ("Denver, CO", None),  # destino nulo: la fila se descarta
         ],
     )
+    # Mismo agrupado que agg_route en data/data_ingestion.py::build_schema
+    con.execute(
+        "CREATE TABLE agg_route AS "
+        "SELECT OriginCityName AS origin, DestCityName AS destination "
+        "FROM flights GROUP BY OriginCityName, DestCityName"
+    )
     con.close()
 
     monkeypatch.setattr(Settings, "DB_PATH", str(db_path))
     routes_service._cache = None
     yield db_path
     routes_service._cache = None
+    db.close_all()
 
 
 class TestGetRoutes:
@@ -56,7 +67,10 @@ class TestGetRoutes:
     def test_result_is_cached_after_first_call(self, small_flights_db):
         first = routes_service.get_routes()
 
-        # Elimina el fichero para forzar un fallo si se reconsultara la BD.
+        # Cierra la conexión compartida y elimina el fichero para forzar un
+        # fallo si se reconsultara la BD (Windows no deja borrar un fichero
+        # abierto).
+        db.close_all()
         small_flights_db.unlink()
 
         second = routes_service.get_routes()

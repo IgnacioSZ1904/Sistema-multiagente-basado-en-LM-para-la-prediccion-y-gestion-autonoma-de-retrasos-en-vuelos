@@ -48,11 +48,11 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-import duckdb
 import joblib
 import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from config import db
 from config.logging_config import get_logger
 from config.settings import Settings, get_tool_llm
 from graph.state import AnalyticsResult, DelayPrediction, FlightContext, SGIDAState
@@ -426,21 +426,23 @@ def _lookup_route_distance(origin: str, destination: str) -> Optional[float]:
     patrón que `_ensure_cascade_risk_context`). Completa la feature
     `distance` del modelo cuando `flight_context` no la trae -el
     operador nunca la aporta hoy en su consulta-.
+
+    Lee la tabla precalculada `agg_route` (una fila por ruta) en lugar de
+    recorrer `flights` (evolutivo B4-datos-vista-agregados).
     """
     sql = """
-        SELECT AVG(Distance) AS avg_distance
-        FROM flights
-        WHERE OriginCityName = ? AND DestCityName = ? AND Distance IS NOT NULL
+        SELECT avg_distance
+        FROM agg_route
+        WHERE origin = $origin AND destination = $destination
     """
     try:
-        with duckdb.connect(Settings.DB_PATH, read_only=True) as con:
-            row = con.execute(sql, [origin, destination]).fetchone()
+        rows = db.query(sql, {"origin": origin, "destination": destination})
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "Error consultando distancia de ruta (%s -> %s): %s", origin, destination, exc
         )
         return None
-    return row[0] if row and row[0] is not None else None
+    return rows[0]["avg_distance"] if rows else None
 
 
 def _build_model_features(flight_context: dict, artifact: dict) -> Optional[np.ndarray]:
