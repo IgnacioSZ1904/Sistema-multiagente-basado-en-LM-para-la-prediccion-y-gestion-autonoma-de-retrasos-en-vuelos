@@ -33,10 +33,18 @@ from config.settings import Settings
 # Utilidad interna
 # ---------------------------------------------------------------------------
 
-def _query(sql: str) -> list[dict]:
-    """Ejecuta SQL y devuelve lista de dicts. Conexión de solo lectura."""
+def _query(sql: str, params: Optional[dict] = None) -> list[dict]:
+    """
+    Ejecuta SQL y devuelve lista de dicts. Conexión de solo lectura.
+
+    Los valores variables NUNCA se interpolan en `sql`: se pasan en
+    `params` y se referencian con marcadores `$nombre` (evolutivo
+    B1-sql-parametrizado). DuckDB los trata siempre como datos, nunca
+    como código, lo que impide la inyección SQL desde argumentos
+    generados por el LLM.
+    """
     with duckdb.connect(Settings.DB_PATH, read_only=True) as con:
-        rel = con.execute(sql)
+        rel = con.execute(sql, params or {})
         # rel.description can be None for statements that return no columns
         if rel.description is None:
             return []
@@ -59,22 +67,25 @@ def get_top_delay_airports(limit: int = 10) -> str:
     Returns:
         JSON con campos: origin, avg_dep_delay_min, total_flights, pct_delayed.
     """
-    sql = f"""
+    sql = """
         SELECT
             OriginCityName                                  AS origin,
             ROUND(AVG(DepDelayMinutes), 2)                  AS avg_dep_delay_min,
             COUNT(*)                                         AS total_flights,
             ROUND(
-                100.0 * SUM(CASE WHEN DepDelayMinutes > {Settings.DELAY_THRESHOLD_MINUTES}
+                100.0 * SUM(CASE WHEN DepDelayMinutes > $threshold
                                  THEN 1 ELSE 0 END) / COUNT(*), 2
             )                                               AS pct_delayed
         FROM flights
         WHERE DepDelayMinutes IS NOT NULL
         GROUP BY OriginCityName
         ORDER BY avg_dep_delay_min DESC
-        LIMIT {limit}
+        LIMIT $limit
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(
+        _query(sql, {"limit": limit, "threshold": Settings.DELAY_THRESHOLD_MINUTES}),
+        ensure_ascii=False,
+    )
 
 
 @tool
@@ -88,22 +99,25 @@ def get_top_delay_airlines(limit: int = 10) -> str:
     Returns:
         JSON con campos: airline, avg_arr_delay_min, total_flights, pct_delayed.
     """
-    sql = f"""
+    sql = """
         SELECT
             Marketing_Airline_Network                       AS airline,
             ROUND(AVG(ArrDelayMinutes), 2)                  AS avg_arr_delay_min,
             COUNT(*)                                         AS total_flights,
             ROUND(
-                100.0 * SUM(CASE WHEN ArrDelayMinutes > {Settings.DELAY_THRESHOLD_MINUTES}
+                100.0 * SUM(CASE WHEN ArrDelayMinutes > $threshold
                                  THEN 1 ELSE 0 END) / COUNT(*), 2
             )                                               AS pct_delayed
         FROM flights
         WHERE ArrDelayMinutes IS NOT NULL
         GROUP BY Marketing_Airline_Network
         ORDER BY avg_arr_delay_min DESC
-        LIMIT {limit}
+        LIMIT $limit
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(
+        _query(sql, {"limit": limit, "threshold": Settings.DELAY_THRESHOLD_MINUTES}),
+        ensure_ascii=False,
+    )
 
 
 @tool
@@ -117,7 +131,7 @@ def get_top_delay_routes(limit: int = 10) -> str:
     Returns:
         JSON con campos: origin, destination, avg_arr_delay_min, total_flights.
     """
-    sql = f"""
+    sql = """
         SELECT
             OriginCityName                                  AS origin,
             DestCityName                                    AS destination,
@@ -128,9 +142,9 @@ def get_top_delay_routes(limit: int = 10) -> str:
         GROUP BY OriginCityName, DestCityName
         HAVING COUNT(*) > 100
         ORDER BY avg_arr_delay_min DESC
-        LIMIT {limit}
+        LIMIT $limit
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(_query(sql, {"limit": limit}), ensure_ascii=False)
 
 
 @tool
@@ -166,7 +180,7 @@ def get_delay_by_hour() -> str:
     """
     sql = """
         SELECT
-            CAST(CRSDepTime / 100 AS INTEGER)               AS hour,
+            (CRSDepTime // 100)               AS hour,
             ROUND(AVG(DepDelayMinutes), 2)                  AS avg_dep_delay_min,
             COUNT(*)                                         AS total_flights
         FROM flights
@@ -254,7 +268,7 @@ def get_flight_historical_stats(
         pct_over_threshold, sample_size, dominant_delay_cause.
     """
     dep_hour = scheduled_dep // 100
-    sql = f"""
+    sql = """
         WITH base AS (
             SELECT
                 DepDelayMinutes,
@@ -265,11 +279,11 @@ def get_flight_historical_stats(
                 SecurityDelay,
                 LateAircraftDelay
             FROM flights
-            WHERE Marketing_Airline_Network = '{airline}'
-              AND OriginCityName            = '{origin}'
-              AND DestCityName              = '{destination}'
-              AND Month                     = {month}
-              AND CAST(CRSDepTime / 100 AS INTEGER) = {dep_hour}
+            WHERE Marketing_Airline_Network = $airline
+              AND OriginCityName            = $origin
+              AND DestCityName              = $destination
+              AND Month                     = $month
+              AND (CRSDepTime // 100) = $dep_hour
               AND DepDelayMinutes IS NOT NULL
               AND ArrDelayMinutes IS NOT NULL
         ),
@@ -286,7 +300,7 @@ def get_flight_historical_stats(
             ROUND(AVG(b.DepDelayMinutes), 2)    AS avg_dep_delay_min,
             ROUND(AVG(b.ArrDelayMinutes), 2)    AS avg_arr_delay_min,
             ROUND(
-                100.0 * SUM(CASE WHEN b.ArrDelayMinutes > {Settings.DELAY_THRESHOLD_MINUTES}
+                100.0 * SUM(CASE WHEN b.ArrDelayMinutes > $threshold
                                  THEN 1 ELSE 0 END) / COUNT(*), 2
             )                                   AS pct_over_threshold,
             COUNT(*)                            AS sample_size,
@@ -309,7 +323,14 @@ def get_flight_historical_stats(
              FROM causes)                       AS dominant_delay_cause
         FROM base b
     """
-    rows = _query(sql)
+    rows = _query(sql, {
+        "airline": airline,
+        "origin": origin,
+        "destination": destination,
+        "month": month,
+        "dep_hour": dep_hour,
+        "threshold": Settings.DELAY_THRESHOLD_MINUTES,
+    })
     if not rows or rows[0]["sample_size"] == 0:
         return json.dumps({
             "error": "Sin datos históricos suficientes para esta combinación.",
@@ -351,7 +372,7 @@ def get_cascade_risk_context(
     window_start = dep_hour
     window_end = min(dep_hour + 2, 23)
 
-    sql = f"""
+    sql = """
         SELECT
             DestCityName                                AS destination,
             Marketing_Airline_Network                   AS airline,
@@ -359,16 +380,21 @@ def get_cascade_risk_context(
             ROUND(AVG(LateAircraftDelay), 2)            AS avg_late_aircraft_delay_min,
             COUNT(*)                                     AS total_flights
         FROM flights
-        WHERE OriginCityName = '{origin}'
-          AND Month          = {month}
-          AND CAST(CRSDepTime / 100 AS INTEGER) BETWEEN {window_start} AND {window_end}
+        WHERE OriginCityName = $origin
+          AND Month          = $month
+          AND (CRSDepTime // 100) BETWEEN $window_start AND $window_end
           AND LateAircraftDelay > 0
         GROUP BY DestCityName, Marketing_Airline_Network, CRSDepTime
         HAVING COUNT(*) > 20
         ORDER BY avg_late_aircraft_delay_min DESC
         LIMIT 10
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(_query(sql, {
+        "origin": origin,
+        "month": month,
+        "window_start": window_start,
+        "window_end": window_end,
+    }), ensure_ascii=False)
 
 
 # ---------------------------------------------------------------------------
