@@ -23,6 +23,7 @@ acciones. Todas las herramientas de este módulo son de solo lectura.
 from __future__ import annotations
 
 import json
+from typing import Optional
 
 import duckdb
 from langchain_core.tools import tool
@@ -34,10 +35,15 @@ from config.settings import Settings
 # Utilidad interna
 # ---------------------------------------------------------------------------
 
-def _query(sql: str) -> list[dict]:
-    """Ejecuta SQL de solo lectura y devuelve lista de dicts."""
+def _query(sql: str, params: Optional[dict] = None) -> list[dict]:
+    """
+    Ejecuta SQL de solo lectura y devuelve lista de dicts.
+
+    Los valores variables se pasan en `params` con marcadores `$nombre`,
+    nunca interpolados en `sql` (evolutivo B1-sql-parametrizado).
+    """
     with duckdb.connect(Settings.DB_PATH, read_only=True) as con:
-        rel = con.execute(sql)
+        rel = con.execute(sql, params or {})
         # rel.description can be None for some DuckDB query results
         # (e.g., when there are no columns). Guard against that to
         # avoid 'NoneType' not iterable errors.
@@ -84,33 +90,36 @@ def find_alternative_flights(
     dep_hour = scheduled_dep // 100
     window_end = min(dep_hour + max_hours_window, 23)
 
-    exclude_clause = (
-        f"AND Marketing_Airline_Network != '{exclude_airline}'"
-        if exclude_airline else ""
-    )
-
-    sql = f"""
+    sql = """
         SELECT
             Marketing_Airline_Network                         AS airline,
             CRSDepTime                                         AS scheduled_dep,
             ROUND(AVG(ArrDelayMinutes), 2)                     AS avg_arr_delay_min,
             ROUND(
-                100.0 * SUM(CASE WHEN ArrDelayMinutes <= {Settings.DELAY_THRESHOLD_MINUTES}
+                100.0 * SUM(CASE WHEN ArrDelayMinutes <= $threshold
                                  THEN 1 ELSE 0 END) / COUNT(*), 2
             )                                                  AS reliability_pct,
             COUNT(*)                                            AS total_flights
         FROM flights
-        WHERE OriginCityName = '{origin}'
-          AND DestCityName   = '{destination}'
-          AND CAST(CRSDepTime / 100 AS INTEGER) BETWEEN {dep_hour} AND {window_end}
+        WHERE OriginCityName = $origin
+          AND DestCityName   = $destination
+          AND (CRSDepTime // 100) BETWEEN $dep_hour AND $window_end
           AND ArrDelayMinutes IS NOT NULL
-          {exclude_clause}
+          -- Filtro opcional: si exclude_airline es '' no excluye nada.
+          AND ($exclude_airline = '' OR Marketing_Airline_Network != $exclude_airline)
         GROUP BY Marketing_Airline_Network, CRSDepTime
         HAVING COUNT(*) >= 10
         ORDER BY reliability_pct DESC, avg_arr_delay_min ASC
         LIMIT 8
     """
-    return json.dumps(_query(sql), ensure_ascii=False)
+    return json.dumps(_query(sql, {
+        "origin": origin,
+        "destination": destination,
+        "dep_hour": dep_hour,
+        "window_end": window_end,
+        "exclude_airline": exclude_airline,
+        "threshold": Settings.DELAY_THRESHOLD_MINUTES,
+    }), ensure_ascii=False)
 
 
 @tool
@@ -140,17 +149,22 @@ def estimate_affected_passengers(
         como valor por defecto de capacidad media de avión comercial,
         ya que el dataset no reporta capacidad real).
     """
-    sql = f"""
+    sql = """
         SELECT
             COUNT(*)                          AS total_historical_flights,
             ROUND(AVG(Distance), 0)           AS avg_distance_miles
         FROM flights
-        WHERE Marketing_Airline_Network = '{airline}'
-          AND OriginCityName            = '{origin}'
-          AND DestCityName              = '{destination}'
-          AND Month                     = {month}
+        WHERE Marketing_Airline_Network = $airline
+          AND OriginCityName            = $origin
+          AND DestCityName              = $destination
+          AND Month                     = $month
     """
-    rows = _query(sql)
+    rows = _query(sql, {
+        "airline": airline,
+        "origin": origin,
+        "destination": destination,
+        "month": month,
+    })
     result = rows[0] if rows else {"total_historical_flights": 0, "avg_distance_miles": None}
 
     # Heurística documentada: capacidad media de aeronave comercial.
@@ -186,18 +200,20 @@ def get_airport_ground_activity(origin: str, scheduled_dep: int) -> str:
     """
     dep_hour = scheduled_dep // 100
 
-    sql = f"""
+    sql = """
         SELECT
-            {dep_hour}                                  AS hour,
             ROUND(COUNT(*) / COUNT(DISTINCT FlightDate), 1) AS avg_departures_in_hour,
             ROUND(AVG(TaxiOut), 2)                       AS avg_taxi_out_min
         FROM flights
-        WHERE OriginCityName = '{origin}'
-          AND CAST(CRSDepTime / 100 AS INTEGER) = {dep_hour}
+        WHERE OriginCityName = $origin
+          AND (CRSDepTime // 100) = $dep_hour
           AND TaxiOut IS NOT NULL
     """
-    rows = _query(sql)
-    result = rows[0] if rows else {
+    rows = _query(sql, {"origin": origin, "dep_hour": dep_hour})
+    # `hour` es el propio valor de entrada: se añade en Python en vez de
+    # pedírselo a la base de datos (primero, para conservar el orden de
+    # campos del JSON anterior).
+    result = {"hour": dep_hour, **rows[0]} if rows else {
         "hour": dep_hour, "avg_departures_in_hour": None, "avg_taxi_out_min": None
     }
     return json.dumps(result, ensure_ascii=False)
