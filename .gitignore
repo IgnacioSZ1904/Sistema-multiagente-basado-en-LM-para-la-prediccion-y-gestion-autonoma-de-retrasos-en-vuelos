@@ -8,6 +8,8 @@ data/models/*
 
 # Datos y archivos pesados (No subir datasets a GitHub)
 *.parquet
+# Excepción: muestra pequeña para la suite de tests (B3)
+!tests/fixtures/*.parquet
 *.csv
 
 # Python (archivos temporales)

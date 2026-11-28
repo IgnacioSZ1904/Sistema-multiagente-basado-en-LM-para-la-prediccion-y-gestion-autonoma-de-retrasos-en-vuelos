@@ -1,5 +1,7 @@
 # SGIDA — Sistema Multiagente para la Gestión Autónoma de Retrasos en el Tráfico Aéreo
 
+[![CI](https://github.com/IgnacioSZ1904/Sistema-multiagente-basado-en-LM-para-la-prediccion-y-gestion-autonoma-de-retrasos-en-vuelos/actions/workflows/ci.yml/badge.svg)](https://github.com/IgnacioSZ1904/Sistema-multiagente-basado-en-LM-para-la-prediccion-y-gestion-autonoma-de-retrasos-en-vuelos/actions/workflows/ci.yml)
+
 ## 📌 Descripción del proyecto
 
 Este repositorio contiene el Trabajo de Fin de Grado (TFG) centrado en el diseño y desarrollo de un sistema multiagente basado en un Modelo de Lenguaje (LLM) local (Ollama). El objetivo es mitigar el impacto operativo de los retrasos aéreos, un problema que genera un efecto dominó en la red aeroportuaria.
@@ -36,7 +38,7 @@ El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor dete
 
 ### 1. Requisitos previos
 
-- Python 3.11+
+- Python 3.13
 - Node.js 18+ (para el frontend)
 - [Ollama](https://ollama.com) instalado y corriendo localmente
 - El dataset [Flight Delay (Kaggle)](https://www.kaggle.com/datasets/arvindnagaonkar/flight-delay) descargado como `data/Flight_Delay.parquet` (no se sube al repositorio, ver `.gitignore`)
@@ -105,7 +107,14 @@ venv\Scripts\python main.py
 venv\Scripts\python -m pytest
 ```
 
-Los tests marcados con `requires_db` se omiten automáticamente si `data/analytical_db.duckdb` no existe (en vez de fallar), y los tests de agentes mockean el LLM — no necesitas Ollama corriendo para ejecutar la suite completa.
+La suite es autónoma: no necesita Ollama ni el dataset completo. Los tests `requires_db` usan una muestra real del dataset (`tests/fixtures/flights_sample.parquet`, regenerable con `scripts/make_test_db.py`) que se carga en una DuckDB temporal, y los tests de agentes simulan el LLM y la disponibilidad de Ollama.
+
+Linter y cobertura, igual que en CI (`.github/workflows/ci.yml`, se ejecuta en cada push y pull request):
+
+```powershell
+venv\Scripts\ruff check .
+venv\Scripts\python -m pytest --cov=agents --cov=graph --cov=tools --cov=config --cov=backend --cov-report=term
+```
 
 ---
 

@@ -4,10 +4,16 @@ tests/conftest.py
 Fixtures compartidas por toda la suite de tests de SGIDA.
 
 Incluye, entre otras:
-  - `db_available`: comprueba si analytical_db.duckdb existe, para que
-    los tests que dependen de la base de datos real se salten (skip)
-    automáticamente en entornos donde el dataset no está descargado
-    (p. ej. CI), en lugar de fallar.
+  - `_test_database`: crea una DuckDB temporal a partir de la muestra
+    real `tests/fixtures/flights_sample.parquet` y apunta
+    `Settings.DB_PATH` a ella durante toda la suite (evolutivo
+    B3-ci-github-actions). Así los tests `requires_db` dan el mismo
+    resultado en cualquier máquina (tu PC o CI) y no necesitan el
+    dataset completo. La muestra se regenera con
+    `scripts/make_test_db.py`.
+  - `_ollama_available_by_default`: simula que Ollama está encendido
+    para que los agentes no entren en modo degradado por depender de
+    un servicio externo. Los tests `requires_ollama` usan el real.
   - Constructores de SGIDAState de ejemplo para distintos escenarios,
     reutilizables en tests unitarios y de integración.
 """
@@ -15,7 +21,9 @@ Incluye, entre otras:
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
+import duckdb
 import pytest
 
 from config.settings import Settings
@@ -29,26 +37,75 @@ from graph.state import (
 
 
 # ---------------------------------------------------------------------------
-# Disponibilidad de la base de datos real
+# Base de datos de prueba (muestra real del dataset)
 # ---------------------------------------------------------------------------
 
+SAMPLE_PARQUET = Path(__file__).resolve().parent / "fixtures" / "flights_sample.parquet"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _test_database(tmp_path_factory):
+    """
+    Construye una DuckDB temporal con la tabla `flights` a partir de la
+    muestra y redirige `Settings.DB_PATH` a ella. Las tools leen
+    `Settings.DB_PATH` en cada consulta, así que no hay que tocarlas.
+    Al terminar la suite se restaura la ruta original.
+    """
+    if not SAMPLE_PARQUET.exists():
+        yield None
+        return
+
+    db_path = tmp_path_factory.mktemp("db") / "test_flights.duckdb"
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "CREATE TABLE flights AS SELECT * FROM read_parquet($path)",
+            {"path": str(SAMPLE_PARQUET)},
+        )
+
+    original = Settings.DB_PATH
+    Settings.DB_PATH = str(db_path)
+    yield db_path
+    Settings.DB_PATH = original
+
+
 @pytest.fixture(scope="session")
-def db_available() -> bool:
-    """True si analytical_db.duckdb existe en la ruta configurada."""
-    return Path(Settings.DB_PATH).exists()
+def db_available(_test_database) -> bool:
+    """True si la base de datos de prueba se ha podido construir."""
+    return _test_database is not None
 
 
 @pytest.fixture(autouse=True)
 def _skip_if_no_db(request, db_available):
     """
-    Salta automáticamente cualquier test marcado con
-    @pytest.mark.requires_db si la base de datos real no está disponible.
+    Salta cualquier test marcado con @pytest.mark.requires_db si no
+    existe la muestra (no debería pasar: está versionada en git).
     """
     if request.node.get_closest_marker("requires_db") and not db_available:
         pytest.skip(
-            f"analytical_db.duckdb no encontrada en '{Settings.DB_PATH}'; "
-            "se omite el test (requiere el dataset real)."
+            f"No se encuentra la muestra '{SAMPLE_PARQUET}'; "
+            "regenérala con scripts/make_test_db.py."
         )
+
+
+# ---------------------------------------------------------------------------
+# Ollama simulado por defecto
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _ollama_available_by_default(request):
+    """
+    `Settings.ollama_available()` hace una petición HTTP real. Sin esta
+    fixture, los tests de agentes (que ya simulan el LLM) fallarían si
+    Ollama está apagado, porque el agente entra en modo degradado antes
+    de llamar al LLM simulado. Un test que quiera el caso "Ollama
+    apagado" lo simula con su propio `patch`, que se aplica después y
+    tiene prioridad.
+    """
+    if request.node.get_closest_marker("requires_ollama"):
+        yield
+        return
+    with patch.object(Settings, "ollama_available", return_value=True):
+        yield
 
 
 # ---------------------------------------------------------------------------

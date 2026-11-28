@@ -1,0 +1,32 @@
+# CI de SGIDA (evolutivo B3-ci-github-actions).
+# En cada push y pull request: instala dependencias, pasa el linter y
+# ejecuta la suite de tests con cobertura. La suite no necesita Ollama
+# ni el dataset completo (ver tests/conftest.py).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # Doble seguridad: ningún test puede llamar a un Ollama real.
+      OLLAMA_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Linter (ruff)
+        run: ruff check .
+
+      - name: Tests con cobertura
+        run: pytest --cov=agents --cov=graph --cov=tools --cov=config --cov=backend --cov-report=term

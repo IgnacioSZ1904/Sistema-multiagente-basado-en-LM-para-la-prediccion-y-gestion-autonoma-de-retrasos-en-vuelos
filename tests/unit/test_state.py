@@ -19,7 +19,6 @@ from graph.state import (
     DisruptionProposal,
     FlightContext,
     NotificationDraft,
-    SGIDAState,
     initial_state,
 )
 
