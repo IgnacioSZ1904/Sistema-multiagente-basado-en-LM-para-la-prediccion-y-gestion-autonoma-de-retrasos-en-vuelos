@@ -30,6 +30,17 @@ load_dotenv(dotenv_path=_ENV_PATH)
 
 
 # ---------------------------------------------------------------------------
+# Utilidades
+# ---------------------------------------------------------------------------
+def _parse_csv(value: str) -> list[str]:
+    """
+    Convierte una lista separada por comas en una lista de cadenas,
+    quitando espacios y entradas vacías: " a, b ,, " -> ["a", "b"].
+    """
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+# ---------------------------------------------------------------------------
 # Configuración
 # ---------------------------------------------------------------------------
 class Settings:
@@ -76,6 +87,14 @@ class Settings:
     OPTIMIZATION_CRITERIA: tuple[str, ...] = ("min_passengers", "min_cost")
     DEFAULT_OPTIMIZATION_CRITERION: str = os.getenv(
         "DEFAULT_OPTIMIZATION_CRITERION", "min_passengers"
+    )
+
+    # --- API (evolutivo B2-cors-configurable) -----------------------------
+    # Orígenes (esquema + host + puerto) a los que el navegador permite
+    # llamar a la API. Por defecto, el servidor de desarrollo de Vite.
+    # Al desplegar, añadir aquí la URL pública del frontend.
+    CORS_ORIGINS: list[str] = _parse_csv(
+        os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     )
 
     # --- Depuración ------------------------------------------------------
