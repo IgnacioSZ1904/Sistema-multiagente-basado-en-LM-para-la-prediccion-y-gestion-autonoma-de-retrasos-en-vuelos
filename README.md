@@ -13,7 +13,7 @@ El sistema analiza el histórico de vuelos, predice retrasos y su impacto sobre 
 El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor determinista:
 
 - **Supervisor** (`src/sgida/graph/supervisor.py`): decide a qué agente salta el flujo en cada paso. Es 100% determinista (sin LLM) — las reglas de routing dependen solo de qué campos del estado ya están rellenos.
-- **Agente Analítico** (`src/sgida/agents/analytical_agent.py`): procesa el histórico de vuelos (DuckDB) para detectar patrones de retraso (rutas, aeropuertos, franjas horarias, causas) y, ante una consulta de vuelo concreto, calcula estadísticas históricas y predice el retraso esperado y su impacto en operaciones conectadas (cascade risk). La predicción usa un modelo Random Forest (scikit-learn) entrenado sobre el histórico completo (`src/sgida/pipeline/train.py`), con un heurístico SQL como respaldo automático si el modelo no está disponible — ver `docs/features/06-prediccion-ml-real/`. Devuelve siempre JSON estructurado, nunca lenguaje natural.
+- **Agente Analítico** (`src/sgida/agents/analytical_agent.py`): procesa el histórico de vuelos (DuckDB) para detectar patrones de retraso (rutas, aeropuertos, franjas horarias, causas) y, ante una consulta de vuelo concreto, calcula estadísticas históricas y predice el retraso esperado y su impacto en operaciones conectadas (cascade risk). La predicción usa un modelo de gradient boosting ya entrenado y publicado en el repositorio (`models/delay_model.joblib`, elegido entre cinco familias comparadas con MLflow), con un heurístico SQL como respaldo automático si el modelo no está o la ruta no tiene historial — ver `docs/model_card.md` y `docs/features/B7-comparacion-modelos-mlflow/`. Devuelve siempre JSON estructurado, nunca lenguaje natural.
 - **Agente de Gestión de Disrupciones** (`src/sgida/agents/disruption_agent.py`): ante una disrupción detectada, evalúa alternativas de reasignación según un criterio configurable (minimizar pasajeros afectados o coste operativo) y propone acciones concretas.
 - **Agente de Comunicación** (`src/sgida/agents/communication_agent.py`): traduce las decisiones del sistema a lenguaje natural para el operador, y redacta (sin enviar) borradores de notificación para operador y pasajeros afectados.
 
@@ -64,13 +64,18 @@ uv run sgida-ingest
 
 `sort_parquet.py` reordena el Parquet por ciudad de origen y mes, para que las consultas de un vuelo concreto lean solo los bloques que necesitan (de ~750 ms a ~30 ms). `sgida-ingest` lo valida y construye `data/analytical_db.duckdb` (~2 MB): una vista `flights` sobre el Parquet, sin copiarlo, y tablas agregadas para las consultas generales (de 70-300 ms a 1-3 ms). Ver `docs/features/B4-datos-vista-agregados/`. Es un paso único: solo hace falta repetirlo si cambia el dataset o se mueve el proyecto de carpeta (la vista guarda la ruta absoluta del Parquet).
 
-Con la base de datos ya creada, entrena el modelo predictivo de retrasos (evolutivo `prediccion-ml-real`):
+El modelo predictivo de retrasos **ya viene entrenado** en `models/delay_model.joblib`: no hace falta entrenar para usar la API. Cómo se entrenó, sus métricas y sus límites están en `docs/model_card.md`.
+
+Para reentrenarlo (opcional; solo si cambia el dataset o se quieren probar otros parámetros):
 
 ```powershell
-uv run sgida-train
+uv sync --group train                     # mlflow, lightgbm, catboost, matplotlib
+uv run sgida-train --sample-rows 50000    # prueba rápida (no toca el modelo publicado)
+uv run sgida-train                        # entrenamiento completo: compara 5 familias y publica la ganadora
+uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db   # ver los experimentos en http://127.0.0.1:5000
 ```
 
-Este script entrena, sobre `data/analytical_db.duckdb`, un regresor y un clasificador (scikit-learn) que sustituyen al heurístico SQL como fuente de `delay_prediction`, y guarda el artefacto en `data/models/delay_model.joblib` (no versionado en git). Es también un paso único: solo hace falta repetirlo si cambia el dataset o si se quiere reentrenar con otros hiperparámetros. Si no se ejecuta (o el artefacto no existe), `analytical_agent` cae automáticamente al heurístico SQL anterior — el sistema funciona igualmente, solo que sin el modelo entrenado. Métricas y proceso de evaluación documentados en `docs/features/06-prediccion-ml-real/model_evaluacion.md`.
+`sgida-train` compara el heurístico, regresión logística, Random Forest, LightGBM y CatBoost con un split temporal (entrena 2018-2021, valida 2022, evalúa 2023), elige la de menor Brier que cumpla tamaño < 100 MB y latencia < 50 ms, y regenera `models/delay_model.joblib`, `docs/model_card.md` y `docs/img/calibration.png`. Ver `docs/features/B7-comparacion-modelos-mlflow/`.
 
 Revisa `.env` y ajusta lo que necesites (modelo de Ollama, umbral de disrupción, criterio de optimización por defecto, ruta del modelo predictivo, etc.) — ver `.env.example` para todas las variables disponibles.
 
@@ -143,7 +148,8 @@ src/sgida/          Paquete Python del sistema
   api/              API FastAPI (rutas, schemas, servicios)
   pipeline/         Ingesta del Parquet (sgida-ingest) y entrenamiento del modelo (sgida-train)
   cli.py            Chat por terminal (sgida)
-data/               Solo datos: Parquet, base de datos DuckDB, modelo y logs (no versionados)
+models/             Modelo de retrasos publicado (delay_model.joblib, versionado)
+data/               Solo datos: Parquet, base de datos DuckDB y logs (no versionados)
 scripts/            Utilidades de desarrollo (benchmark, muestra de tests, ordenar el Parquet)
 frontend/           Interfaz React (chat + panel de estado)
 tests/              Suite de tests (unit/ e integration/)

@@ -24,8 +24,10 @@ jobs:
 
       # --locked: falla si uv.lock no corresponde a pyproject.toml
       # (alguien cambió una dependencia y no regeneró el lock).
+      # --group train: los tests del banco de comparación de modelos (B7)
+      # necesitan mlflow, lightgbm y catboost.
       - name: Instalar dependencias
-        run: uv sync --locked
+        run: uv sync --locked --group train
 
       - name: Linter (ruff)
         run: uv run ruff check .

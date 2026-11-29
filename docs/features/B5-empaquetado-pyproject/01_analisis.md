@@ -69,8 +69,8 @@ Funciona porque siempre ejecutas desde la raíz: Python añade la carpeta actual
 - [x] **P6. Rutas de datos.** (a) **`Settings.DATA_DIR`** (variable de entorno, por defecto `<raíz del proyecto>/data`) y de ella salen la BD, el Parquet, el modelo y los logs de notificaciones; `DB_PATH` y `DELAY_MODEL_PATH` siguen pudiendo sobrescribirse. (b) Rutas relativas a la carpeta desde la que ejecutes, como hoy. *Recomiendo (a)*: el comando funciona desde cualquier carpeta y Docker (B8) solo tendrá que definir `DATA_DIR`. → **Decidido: (a).**
 
 ## 7. Criterios de aceptación
-- [ ] `uv sync` (o el equivalente de P2) en una carpeta limpia deja el proyecto listo, con las versiones del lock.
-- [ ] Ningún código de Python fuera de `src/` salvo `tests/` y `scripts/`.
-- [ ] Suite completa y `ruff check .` en verde, en tu PC y en CI.
-- [ ] La API, la CLI y la ingesta arrancan con los comandos nuevos y el README los documenta.
-- [ ] `requirements.txt`, `backend/requirements.txt`, `ruff.toml` y `pytest.ini` eliminados (si P2-a y P4-a).
+- [x] `uv sync` (o el equivalente de P2) en una carpeta limpia deja el proyecto listo, con las versiones del lock.
+- [x] Ningún código de Python fuera de `src/` salvo `tests/` y `scripts/`.
+- [x] Suite completa y `ruff check .` en verde, en tu PC y en CI.
+- [x] La API, la CLI y la ingesta arrancan con los comandos nuevos y el README los documenta.
+- [x] `requirements.txt`, `backend/requirements.txt`, `ruff.toml` y `pytest.ini` eliminados (si P2-a y P4-a).

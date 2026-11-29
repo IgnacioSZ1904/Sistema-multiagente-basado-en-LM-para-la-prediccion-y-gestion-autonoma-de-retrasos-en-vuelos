@@ -12,6 +12,9 @@ description = "Sistema multiagente basado en LLM para la predicción y gestión 
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    # Librería del modelo de retrasos publicado (models/delay_model.joblib, B7):
+    # la API la necesita para cargarlo.
+    "catboost>=1.2.10,<2",
     "duckdb>=2.0.1,<3",
     "fastapi>=0.165.0,<1",
     "httpx>=0.29.0,<1",
@@ -21,6 +24,9 @@ dependencies = [
     "langgraph>=1.2.24,<2",
     "numpy>=2.5.5,<3",
     "pandas>=3.1.1,<4",
+    # pandas 3 guarda el texto con pyarrow cuando está instalado; el modelo
+    # publicado se entrenó así y no se puede cargar sin él (B7).
+    "pyarrow>=26.0.1,<27",
     "pydantic>=2.14.4,<3",
     "python-dotenv>=1.2.4,<2",
     "rich>=15.0.0,<16",
@@ -40,6 +46,14 @@ dev = [
     "pytest-asyncio>=1.5.0,<2",
     "pytest-cov>=7.1.0,<8",
     "ruff>=0.17.6,<0.18",
+]
+# Solo para entrenar y comparar modelos (`sgida-train`, evolutivo
+# B7-comparacion-modelos-mlflow). La API no las necesita (CatBoost, la
+# librería del modelo publicado, está en las dependencias principales).
+train = [
+    "lightgbm>=4.7.0,<5",
+    "matplotlib>=3.11.2,<4",
+    "mlflow>=3.18.0,<4",
 ]
 
 [build-system]

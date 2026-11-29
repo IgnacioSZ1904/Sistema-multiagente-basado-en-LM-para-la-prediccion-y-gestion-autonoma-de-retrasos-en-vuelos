@@ -66,6 +66,12 @@ class DelayPrediction(TypedDict):
     is_disruption: bool                # Supera el umbral de disrupción
     confidence: float                  # Confianza del modelo (0.0–1.0)
     main_cause: str                    # Causa principal estimada
+    # Probabilidad (0.0–1.0) de llegar con más de DELAY_THRESHOLD_MINUTES de
+    # retraso (evolutivo B7-comparacion-modelos-mlflow). Con el modelo es
+    # una probabilidad calibrada y `confidence` = max(p, 1 − p); con el
+    # heurístico SQL, el % histórico de vuelos de esa combinación que se
+    # retrasaron más del umbral.
+    disruption_probability: float
     #   Valores posibles de main_cause:
     #   "carrier" | "weather" | "nas" | "security" | "late_aircraft" | "unknown"
 

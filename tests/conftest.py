@@ -72,6 +72,22 @@ def _test_database(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_published_delay_model(tmp_path, monkeypatch):
+    """
+    Los tests no usan el modelo publicado en `models/` (evolutivo B7): con
+    él, el resultado de los tests del agente dependería de un fichero que
+    cambia al reentrenar. Cada test que necesita un modelo lo construye o
+    lo simula. La caché del agente se vacía para no arrastrar uno anterior.
+    """
+    from sgida.agents import analytical_agent
+
+    monkeypatch.setattr(Settings, "DELAY_MODEL_PATH", str(tmp_path / "sin_modelo.joblib"))
+    analytical_agent._DELAY_MODEL_CACHE.clear()
+    yield
+    analytical_agent._DELAY_MODEL_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _app_database(tmp_path, monkeypatch):
     """
     Base SQLite de conversaciones nueva y vacía para cada test (evolutivo
@@ -154,6 +170,7 @@ def sample_delay_prediction_disrupted() -> DelayPrediction:
         is_disruption=True,
         confidence=0.75,
         main_cause="weather",
+        disruption_probability=0.75,
     )
 
 
@@ -166,6 +183,7 @@ def sample_delay_prediction_ok() -> DelayPrediction:
         is_disruption=False,
         confidence=0.9,
         main_cause="unknown",
+        disruption_probability=0.1,
     )
 
 

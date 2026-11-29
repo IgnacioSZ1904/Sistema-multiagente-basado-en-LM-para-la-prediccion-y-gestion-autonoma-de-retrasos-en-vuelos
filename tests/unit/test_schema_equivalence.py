@@ -24,7 +24,6 @@ from concurrent.futures import ThreadPoolExecutor
 import duckdb
 import pytest
 
-from sgida.agents.analytical_agent import _lookup_route_distance
 from sgida.api.services import routes_service
 from sgida.config import db
 from sgida.config.settings import Settings
@@ -146,17 +145,6 @@ class TestAggregatesMatchOriginalQueries:
         for cause, minutes in totals.items():
             assert result[cause]["total_minutes"] == round(minutes)
             assert result[cause]["pct"] == round(100.0 * minutes / grand, 2)
-
-    def test_route_distance(self):
-        row = db.query(
-            "SELECT AVG(Distance) AS d FROM flights "
-            "WHERE OriginCityName = $o AND DestCityName = $d AND Distance IS NOT NULL",
-            {"o": "Chicago, IL", "d": "Denver, CO"},
-        )[0]
-        assert _lookup_route_distance("Chicago, IL", "Denver, CO") == pytest.approx(row["d"])
-
-    def test_route_distance_unknown_route(self):
-        assert _lookup_route_distance("Nowhere, XX", "Denver, CO") is None
 
     def test_routes_catalog(self):
         rows = db.query(

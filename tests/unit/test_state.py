@@ -129,6 +129,7 @@ class TestDelayPrediction:
             is_disruption=False,
             confidence=0.85,
             main_cause="unknown",
+            disruption_probability=0.15,
         )
         assert prediction["is_disruption"] is False
         assert prediction["main_cause"] == "unknown"
@@ -140,6 +141,7 @@ class TestDelayPrediction:
             is_disruption=True,
             confidence=0.7,
             main_cause="weather",
+            disruption_probability=0.7,
         )
         assert isinstance(prediction["is_disruption"], bool)
 

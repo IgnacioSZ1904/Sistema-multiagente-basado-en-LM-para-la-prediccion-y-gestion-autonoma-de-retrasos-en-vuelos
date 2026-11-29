@@ -45,24 +45,21 @@ from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 from typing import Any, Optional
 
-import joblib
-import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from sgida.config import db
 from sgida.config.logging_config import get_logger
 from sgida.config.settings import Settings, get_tool_llm
 from sgida.graph.state import AnalyticsResult, DelayPrediction, FlightContext, SGIDAState
+from sgida.ml.predictor import DelayPredictor
 from sgida.prompts.analytical_prompt import ANALYTICAL_REACT_SYSTEM_PROMPT
 from sgida.tools.analytical_tools import ANALYTICAL_TOOLS
 
 logger = get_logger("analytical_agent")
 
-# Caché del artefacto del modelo predictivo (src/sgida/pipeline/train.py),
-# cargado una sola vez por proceso. Ver _load_delay_model().
+# Caché del modelo predictivo (`sgida-train`), cargado una sola vez por
+# proceso. Ver _get_predictor().
 _DELAY_MODEL_CACHE: dict[str, Any] = {}
 
 # Máximo de turnos ReAct (llamadas al LLM) dentro de este agente. Un turno
@@ -359,6 +356,7 @@ def _derive_delay_prediction_heuristic(analytics_result: AnalyticsResult) -> Opt
             is_disruption=False,
             confidence=0.0,
             main_cause="unknown",
+            disruption_probability=0.0,
         )
 
     if sample_size < 30:
@@ -374,163 +372,25 @@ def _derive_delay_prediction_heuristic(analytics_result: AnalyticsResult) -> Opt
         is_disruption=avg_arr > Settings.DELAY_THRESHOLD_MINUTES,
         confidence=confidence,
         main_cause=stats.get("dominant_delay_cause") or "unknown",
+        disruption_probability=round((stats.get("pct_over_threshold") or 0.0) / 100, 3),
     )
 
 
 # ---------------------------------------------------------------------------
-# Predicción de retraso vía modelo ML (evolutivo prediccion-ml-real)
+# Predicción de retraso vía modelo ML (evolutivos prediccion-ml-real y B7)
 # ---------------------------------------------------------------------------
 
-def _load_delay_model() -> Optional[dict]:
+def _get_predictor() -> Optional[DelayPredictor]:
     """
-    Carga perezosa y cacheada (a nivel de módulo, una vez por proceso)
-    del artefacto serializado por `src/sgida/pipeline/train.py`. Devuelve
-    None -sin lanzar excepción- si el fichero no existe o falla la
-    carga; el llamador cae entonces al heurístico SQL
-    (`_derive_delay_prediction_heuristic`), mismo patrón de modo
-    degradado que ya usa `Settings.ollama_available()`.
+    Carga perezosa y cacheada (una vez por proceso) del modelo publicado
+    (`Settings.DELAY_MODEL_PATH`). None si no existe o no se puede usar;
+    el llamador cae entonces al heurístico SQL. La carga, las features y
+    la inferencia viven en `sgida.ml` (evolutivo B7), compartidas con el
+    entrenamiento.
     """
-    if "model" in _DELAY_MODEL_CACHE:
-        return _DELAY_MODEL_CACHE["model"]
-
-    model_path = Path(Settings.DELAY_MODEL_PATH)
-    if not model_path.exists():
-        logger.warning(
-            "Modelo de retrasos no encontrado en %s; se usa el heurístico SQL.", model_path
-        )
-        _DELAY_MODEL_CACHE["model"] = None
-        return None
-
-    try:
-        artifact = joblib.load(model_path)
-    except Exception as exc:  # noqa: BLE001
-        logger.error(
-            "Error cargando el modelo de retrasos (%s): %s; se usa el heurístico SQL.",
-            model_path, exc,
-        )
-        _DELAY_MODEL_CACHE["model"] = None
-        return None
-
-    logger.info(
-        "Modelo de retrasos cargado desde %s (entrenado %s)",
-        model_path, artifact.get("trained_at"),
-    )
-    _DELAY_MODEL_CACHE["model"] = artifact
-    return artifact
-
-
-def _lookup_route_distance(origin: str, destination: str) -> Optional[float]:
-    """
-    Distancia media histórica (millas) de una ruta origen-destino,
-    consultada directamente a DuckDB (no expuesta como `@tool`, mismo
-    patrón que `_ensure_cascade_risk_context`). Completa la feature
-    `distance` del modelo cuando `flight_context` no la trae -el
-    operador nunca la aporta hoy en su consulta-.
-
-    Lee la tabla precalculada `agg_route` (una fila por ruta) en lugar de
-    recorrer `flights` (evolutivo B4-datos-vista-agregados).
-    """
-    sql = """
-        SELECT avg_distance
-        FROM agg_route
-        WHERE origin = $origin AND destination = $destination
-    """
-    try:
-        rows = db.query(sql, {"origin": origin, "destination": destination})
-    except Exception as exc:  # noqa: BLE001
-        logger.error(
-            "Error consultando distancia de ruta (%s -> %s): %s", origin, destination, exc
-        )
-        return None
-    return rows[0]["avg_distance"] if rows else None
-
-
-def _build_model_features(flight_context: dict, artifact: dict) -> Optional[np.ndarray]:
-    """
-    Construye el vector de features codificado que espera el modelo a
-    partir de `flight_context`. Devuelve None si falta algún dato
-    obligatorio (airline/origin/destination/month/scheduled_dep) o si
-    no se puede determinar la distancia de la ruta -ni en
-    `flight_context` ni por `_lookup_route_distance`-.
-    """
-    airline = flight_context.get("airline")
-    origin = flight_context.get("origin")
-    destination = flight_context.get("destination")
-    month = flight_context.get("month")
-    scheduled_dep = flight_context.get("scheduled_dep")
-
-    if not airline or not origin or not destination or not month or scheduled_dep is None:
-        return None
-
-    distance = flight_context.get("distance")
-    if distance is None:
-        distance = _lookup_route_distance(origin, destination)
-    if distance is None:
-        return None
-
-    encoders = artifact["encoders"]
-    try:
-        computed = {
-            "airline": encoders["airline"].transform([[airline]])[0][0],
-            "origin": encoders["origin"].transform([[origin]])[0][0],
-            "destination": encoders["destination"].transform([[destination]])[0][0],
-            "month": month,
-            "scheduled_dep_hour": scheduled_dep // 100,
-            "distance": distance,
-        }
-        ordered = [computed[col] for col in artifact["feature_columns"]]
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Error construyendo features del modelo de retrasos: %s", exc)
-        return None
-
-    return np.array([ordered], dtype=float)
-
-
-def _derive_delay_prediction_ml(flight_context: dict, artifact: dict) -> Optional[DelayPrediction]:
-    """
-    Infiere `delay_prediction` con el modelo entrenado: un
-    RandomForestRegressor multi-salida (dep+arr delay) y un
-    RandomForestClassifier (main_cause). `is_disruption` no tiene
-    modelo propio -se deriva del mismo umbral que ya usaba el
-    heurístico-. `confidence` expresa la incertidumbre real del
-    regresor: dispersión entre las predicciones de sus árboles
-    individuales, normalizada contra la referencia calculada en
-    entrenamiento (`metrics.arr_delay_dispersion_reference`).
-
-    Devuelve None si no se pueden construir las features o falla la
-    inferencia -el llamador cae entonces al heurístico SQL-.
-    """
-    features = _build_model_features(flight_context, artifact)
-    if features is None:
-        return None
-
-    regressor = artifact["regressor"]
-    classifier = artifact["classifier"]
-
-    try:
-        dep_arr_pred = regressor.predict(features)[0]
-        cause_pred = classifier.predict(features)[0]
-        tree_preds = np.stack([tree.predict(features) for tree in regressor.estimators_])
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Error en inferencia del modelo de retrasos: %s", exc)
-        return None
-
-    expected_dep_delay_min = max(0.0, float(dep_arr_pred[0]))
-    expected_arr_delay_min = max(0.0, float(dep_arr_pred[1]))
-
-    # tree.predict(features) devuelve forma (1, 2) -1 muestra, 2 salidas-;
-    # al apilar N árboles el resultado es (N, 1, 2), no (N, 2).
-    arr_delay_std = float(tree_preds[:, 0, 1].std())
-    reference = artifact.get("metrics", {}).get("arr_delay_dispersion_reference") or 1.0
-    confidence = round(max(0.0, min(0.95, 1.0 / (1.0 + arr_delay_std / reference))), 2)
-
-    return DelayPrediction(
-        expected_dep_delay_min=expected_dep_delay_min,
-        expected_arr_delay_min=expected_arr_delay_min,
-        is_disruption=expected_arr_delay_min > Settings.DELAY_THRESHOLD_MINUTES,
-        confidence=confidence,
-        main_cause=str(cause_pred),
-    )
+    if "predictor" not in _DELAY_MODEL_CACHE:
+        _DELAY_MODEL_CACHE["predictor"] = DelayPredictor.load(Settings.DELAY_MODEL_PATH)
+    return _DELAY_MODEL_CACHE["predictor"]
 
 
 def _derive_delay_prediction(
@@ -538,7 +398,7 @@ def _derive_delay_prediction(
 ) -> Optional[DelayPrediction]:
     """
     Deriva `delay_prediction`. Intenta primero el modelo entrenado
-    (`_derive_delay_prediction_ml`); si el artefacto no está disponible,
+    (`sgida.ml.predictor`); si el artefacto no está disponible,
     no carga, o `flight_context` no trae datos suficientes para
     construir sus features, cae al heurístico SQL determinista
     (`_derive_delay_prediction_heuristic`) -mismo patrón de modo
@@ -553,15 +413,16 @@ def _derive_delay_prediction(
         return None
 
     if flight_context:
-        artifact = _load_delay_model()
-        if artifact is not None:
-            prediction = _derive_delay_prediction_ml(flight_context, artifact)
+        predictor = _get_predictor()
+        if predictor is not None:
+            prediction = predictor.predict(dict(flight_context))
             if prediction is not None:
-                logger.info("delay_prediction calculada con el modelo ML.")
+                logger.info("delay_prediction calculada con el modelo ML (%s).", predictor.family)
                 return prediction
             logger.warning(
                 "No se pudo calcular delay_prediction con el modelo ML "
-                "(features incompletas o fallo de inferencia); se usa el heurístico SQL."
+                "(datos del vuelo incompletos, ruta sin historial o fallo de inferencia); "
+                "se usa el heurístico SQL."
             )
 
     logger.info("delay_prediction calculada con el heurístico SQL (fallback).")

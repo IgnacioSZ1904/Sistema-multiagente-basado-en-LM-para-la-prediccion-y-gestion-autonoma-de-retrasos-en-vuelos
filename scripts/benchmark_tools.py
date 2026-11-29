@@ -16,7 +16,6 @@ from __future__ import annotations
 import statistics
 import time
 
-from sgida.agents.analytical_agent import _lookup_route_distance
 from sgida.api.services import routes_service
 from sgida.tools.analytical_tools import (
     get_cascade_risk_context,
@@ -52,7 +51,6 @@ CASES = [
     ("estimate_affected_passengers", lambda: estimate_affected_passengers.invoke(FLIGHT)),
     ("get_airport_ground_activity", lambda: get_airport_ground_activity.invoke(
         {"origin": "Chicago, IL", "scheduled_dep": 1400})),
-    ("_lookup_route_distance", lambda: _lookup_route_distance("Chicago, IL", "Denver, CO")),
     ("routes_service._load_routes", lambda: routes_service._load_routes()),
 ]
 

@@ -84,7 +84,7 @@ AGGREGATES = {
         WHERE ArrDelayMinutes IS NOT NULL
         GROUP BY Marketing_Airline_Network
     """,
-    # get_top_delay_routes, _lookup_route_distance y routes_service.
+    # get_top_delay_routes y routes_service (avg_distance ya no lo usa el modelo: B7 guarda la distancia en su artefacto).
     # Sin WHERE: cada función filtra lo suyo. COUNT(col) y SUM/AVG ignoran
     # los nulos, que es justo lo que hacía cada consulta original.
     "agg_route": """

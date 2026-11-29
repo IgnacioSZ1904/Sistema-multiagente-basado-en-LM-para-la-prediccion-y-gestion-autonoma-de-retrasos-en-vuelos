@@ -6,6 +6,8 @@ venv/
 data/*.duckdb
 data/sgida.db*
 data/models/*
+mlruns/
+mlflow.db
 data/notifications_log/
 
 # Datos y archivos pesados (No subir datasets a GitHub)
@@ -29,4 +31,4 @@ frontend/node_modules/*
 
 CLAUDE.md
 
-docs/memoria/*
+docs/memoria/*

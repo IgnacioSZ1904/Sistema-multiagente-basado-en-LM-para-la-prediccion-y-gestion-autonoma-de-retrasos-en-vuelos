@@ -98,12 +98,23 @@ class Settings:
     # escrituras pequeñas desde varios hilos.
     APP_DB_PATH: str = _path("APP_DB_PATH", Path(DATA_DIR) / "sgida.db")
 
-    # --- Modelo predictivo de retrasos (evolutivo prediccion-ml-real) ----
-    # Artefacto entrenado por src/sgida/pipeline/train.py. Si el fichero no
-    # existe o falla la carga, analytical_agent cae al heurístico SQL
-    # anterior (mismo patrón de modo degradado que ollama_available()).
-    DELAY_MODEL_PATH: str = _path(
-        "DELAY_MODEL_PATH", Path(DATA_DIR) / "models" / "delay_model.joblib"
+    # --- Modelo predictivo de retrasos (evolutivos prediccion-ml-real y B7) --
+    # Artefacto entrenado por `sgida-train`. Desde B7 se versiona en git
+    # (carpeta `models/` de la raíz, no `data/`), para que la API funcione
+    # sin entrenar. Si el fichero no existe o falla la carga,
+    # analytical_agent cae al heurístico SQL.
+    DELAY_MODEL_PATH: str = _path("DELAY_MODEL_PATH", Path("models") / "delay_model.joblib")
+    # Probabilidad de retraso (> DELAY_THRESHOLD_MINUTES) a partir de la cual
+    # el vuelo se considera disrupción (is_disruption). 0,30 elegido con
+    # validación 2022 (`scripts/umbral_disrupcion.py`): marca ~1 de cada 4
+    # vuelos, con 1,5 veces la tasa media de retraso. Con 0,5 no se marcaba
+    # ninguno (el modelo nunca llega a esa probabilidad). Ver docs/model_card.md.
+    DISRUPTION_PROBABILITY_THRESHOLD: float = float(
+        os.getenv("DISRUPTION_PROBABILITY_THRESHOLD", "0.30")
+    )
+    # Dónde guarda MLflow los experimentos de `sgida-train` (B7).
+    MLFLOW_TRACKING_URI: str = os.getenv(
+        "MLFLOW_TRACKING_URI", "sqlite:///" + (PROJECT_ROOT / "mlruns" / "mlflow.db").as_posix()
     )
 
     # --- Parámetros del grafo -------------------------------------------

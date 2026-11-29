@@ -60,14 +60,22 @@ def test_absolute_path_is_kept(monkeypatch, tmp_path):
 
 def test_default_paths_live_under_data_dir():
     data = Path(Settings.DATA_DIR)
-    for name in ("PARQUET_PATH", "DELAY_MODEL_PATH", "NOTIFICATIONS_LOG_DIR"):
+    for name in ("PARQUET_PATH", "NOTIFICATIONS_LOG_DIR"):
         assert Path(getattr(Settings, name)).is_relative_to(data), name
 
 
 def test_data_dir_env_moves_every_path(tmp_path):
     paths = _paths_in_subprocess(tmp_path, DATA_DIR=str(tmp_path / "datos"))
     for name, value in paths.items():
+        if name == "DELAY_MODEL_PATH":
+            continue  # B7: el modelo publicado vive en models/, versionado, no en DATA_DIR
         assert Path(value).is_relative_to(tmp_path / "datos"), name
+
+
+def test_published_model_lives_in_repo_models_folder(tmp_path):
+    # En un proceso nuevo: la suite cambia DELAY_MODEL_PATH (conftest) para no usar el modelo real.
+    paths = _paths_in_subprocess(tmp_path)
+    assert Path(paths["DELAY_MODEL_PATH"]) == PROJECT_ROOT / "models" / "delay_model.joblib"
 
 
 def test_defaults_do_not_depend_on_working_directory(tmp_path):

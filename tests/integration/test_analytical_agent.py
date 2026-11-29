@@ -11,13 +11,11 @@ que se validan directamente sobre el resultado del nodo y, para la
 predicción, también de forma unitaria.
 
 Desde el evolutivo `prediccion-ml-real`, `delay_prediction` se calcula
-con dos caminos posibles: el modelo entrenado
-(`_derive_delay_prediction_ml`, usando el artefacto de
-`src/sgida/pipeline/train.py`) o, si no está disponible, el heurístico
-SQL anterior (`_derive_delay_prediction_heuristic`). El dispatcher
-(`_derive_delay_prediction`) decide cuál usar. Ambos caminos se testean
-por separado, con el modelo mockeado (no se depende de que el artefacto
-real exista en disco para que la suite sea determinista).
+con dos caminos posibles: el modelo entrenado (`sgida.ml.predictor`,
+evolutivo B7) o, si no está disponible, el heurístico SQL
+(`_derive_delay_prediction_heuristic`). El dispatcher
+(`_derive_delay_prediction`) decide cuál usar. Aquí el modelo se simula;
+la inferencia real se prueba en tests/unit/test_predictor.py.
 
 Nota: los tests marcados con `requires_db` SÍ ejecutan las
 herramientas reales contra DuckDB (no se mockean las tools), porque
@@ -31,23 +29,18 @@ from __future__ import annotations
 from typing import cast
 from unittest.mock import MagicMock, patch
 
-import numpy as np
-import pandas as pd
 import pytest
 from langchain_core.messages import AIMessage
 
 from sgida.agents import analytical_agent as analytical_agent_module
 from sgida.agents.analytical_agent import (
-    _build_model_features,
     _derive_delay_prediction,
     _derive_delay_prediction_heuristic,
-    _derive_delay_prediction_ml,
     _derive_flight_context,
-    _load_delay_model,
+    _get_predictor,
     analytical_agent,
 )
 from sgida.config.settings import Settings
-from sgida.pipeline.train import FEATURE_COLUMNS, fit_encoders
 from sgida.graph.state import AnalyticsResult, SGIDAState
 
 
@@ -429,7 +422,9 @@ class TestDeriveDelayPredictionHeuristic:
 
 
 # ---------------------------------------------------------------------------
-# Modelo ML (evolutivo prediccion-ml-real)
+# Modelo ML (evolutivos prediccion-ml-real y B7). La inferencia en sí se
+# prueba en tests/unit/test_predictor.py; aquí solo la decisión del agente
+# entre modelo y heurístico, y la caché.
 # ---------------------------------------------------------------------------
 
 _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL = {
@@ -438,191 +433,24 @@ _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL = {
 }
 
 
-class _FakeTree:
-    """Simula un árbol individual del RandomForestRegressor (solo .predict)."""
+class TestGetPredictor:
+    def test_returns_none_when_file_does_not_exist(self, tmp_path):
+        with patch.object(Settings, "DELAY_MODEL_PATH", str(tmp_path / "no_existe.joblib")):
+            assert _get_predictor() is None
 
-    def __init__(self, dep_pred: float, arr_pred: float):
-        self._pred = np.array([[dep_pred, arr_pred]])
-
-    def predict(self, x):
-        return self._pred
-
-
-class _FakeRegressor:
-    """Simula RandomForestRegressor: predicción fija + árboles con dispersión controlada."""
-
-    def __init__(self, dep_pred: float, arr_pred: float, tree_arr_values: list[float]):
-        self._dep_pred = dep_pred
-        self._arr_pred = arr_pred
-        self.estimators_ = [_FakeTree(dep_pred, v) for v in tree_arr_values]
-
-    def predict(self, x):
-        return np.array([[self._dep_pred, self._arr_pred]])
-
-
-class _FakeClassifier:
-    """Simula RandomForestClassifier: siempre predice la misma etiqueta."""
-
-    def __init__(self, label: str):
-        self._label = label
-        self.classes_ = np.array([label])
-
-    def predict(self, x):
-        return np.array([self._label])
-
-
-def _make_fake_artifact(
-    dep_pred: float = 20.0,
-    arr_pred: float = 25.0,
-    tree_arr_values: list[float] | None = None,
-    cause_label: str = "weather",
-    dispersion_reference: float = 5.0,
-) -> dict:
-    """
-    Artefacto de prueba con la misma forma que produce
-    src/sgida/pipeline/train.py, pero con regresor/clasificador falsos
-    para controlar exactamente la predicción y la dispersión entre
-    árboles en cada test. Los encoders SÍ son reales (entrenados sobre
-    un DataFrame mínimo con `fit_encoders`), para probar el encoding de
-    verdad sin depender del dataset completo.
-    """
-    if tree_arr_values is None:
-        tree_arr_values = [arr_pred] * 10  # sin dispersión por defecto
-
-    small_df = pd.DataFrame({
-        "airline": ["AA", "UA"],
-        "origin": ["Chicago, IL", "New York, NY"],
-        "destination": ["Denver, CO", "Los Angeles, CA"],
-    })
-    encoders = fit_encoders(small_df)
-
-    return {
-        "regressor": _FakeRegressor(dep_pred, arr_pred, tree_arr_values),
-        "classifier": _FakeClassifier(cause_label),
-        "encoders": encoders,
-        "feature_columns": FEATURE_COLUMNS,
-        "metrics": {"arr_delay_dispersion_reference": dispersion_reference},
-    }
-
-
-class TestBuildModelFeatures:
-    """Tests unitarios puros de la construcción del vector de features del modelo."""
-
-    def test_returns_none_when_required_field_missing(self):
-        artifact = _make_fake_artifact()
-        incomplete_context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "destination": None}
-        assert _build_model_features(incomplete_context, artifact) is None
-
-    def test_uses_distance_from_flight_context_when_present(self):
-        artifact = _make_fake_artifact()
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 920.0}
-        features = _build_model_features(context, artifact)
-        assert features is not None
-        assert features.shape == (1, len(FEATURE_COLUMNS))
-        assert features[0][FEATURE_COLUMNS.index("distance")] == 920.0
-
-    @patch("sgida.agents.analytical_agent._lookup_route_distance", return_value=750.0)
-    def test_looks_up_distance_when_not_in_flight_context(self, mock_lookup):
-        artifact = _make_fake_artifact()
-        features = _build_model_features(_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, artifact)
-
-        mock_lookup.assert_called_once_with("Chicago, IL", "Denver, CO")
-        assert features[0][FEATURE_COLUMNS.index("distance")] == 750.0
-
-    @patch("sgida.agents.analytical_agent._lookup_route_distance", return_value=None)
-    def test_returns_none_when_distance_cannot_be_determined(self, mock_lookup):
-        artifact = _make_fake_artifact()
-        assert _build_model_features(_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, artifact) is None
-
-
-class TestDeriveDelayPredictionMl:
-    """Tests unitarios puros de la inferencia ML (regresor + clasificador + confidence)."""
-
-    def test_returns_none_when_features_incomplete(self):
-        artifact = _make_fake_artifact()
-        incomplete_context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "airline": None}
-        assert _derive_delay_prediction_ml(incomplete_context, artifact) is None
-
-    def test_is_disruption_true_when_predicted_arrival_delay_exceeds_threshold(self):
-        artifact = _make_fake_artifact(arr_pred=Settings.DELAY_THRESHOLD_MINUTES + 20.0)
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 900.0}
-        prediction = _derive_delay_prediction_ml(context, artifact)
-        assert prediction["is_disruption"] is True
-
-    def test_is_disruption_false_when_predicted_arrival_delay_below_threshold(self):
-        artifact = _make_fake_artifact(arr_pred=max(Settings.DELAY_THRESHOLD_MINUTES - 5.0, 0.0))
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 900.0}
-        prediction = _derive_delay_prediction_ml(context, artifact)
-        assert prediction["is_disruption"] is False
-
-    def test_main_cause_comes_from_classifier(self):
-        artifact = _make_fake_artifact(cause_label="nas")
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 900.0}
-        prediction = _derive_delay_prediction_ml(context, artifact)
-        assert prediction["main_cause"] == "nas"
-
-    def test_confidence_is_high_when_trees_agree(self):
-        artifact = _make_fake_artifact(arr_pred=30.0, tree_arr_values=[30.0] * 20)
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 900.0}
-        prediction = _derive_delay_prediction_ml(context, artifact)
-        assert prediction["confidence"] >= 0.9
-
-    def test_confidence_is_lower_when_trees_disagree(self):
-        agree_artifact = _make_fake_artifact(arr_pred=30.0, tree_arr_values=[30.0] * 20)
-        disagree_artifact = _make_fake_artifact(
-            arr_pred=30.0, tree_arr_values=[10.0, 20.0, 30.0, 40.0, 50.0] * 4
-        )
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 900.0}
-
-        confidence_agree = _derive_delay_prediction_ml(context, agree_artifact)["confidence"]
-        confidence_disagree = _derive_delay_prediction_ml(context, disagree_artifact)["confidence"]
-
-        assert confidence_disagree < confidence_agree
-
-    def test_negative_delay_prediction_is_clipped_to_zero(self):
-        artifact = _make_fake_artifact(dep_pred=-5.0, arr_pred=-3.0, tree_arr_values=[-3.0] * 10)
-        context = {**_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, "distance": 900.0}
-        prediction = _derive_delay_prediction_ml(context, artifact)
-        assert prediction["expected_dep_delay_min"] == 0.0
-        assert prediction["expected_arr_delay_min"] == 0.0
-
-
-class TestLoadDelayModel:
-    """Tests unitarios de la carga perezosa/cacheada del artefacto del modelo."""
-
-    def test_returns_none_and_logs_warning_when_file_does_not_exist(self, tmp_path):
-        missing_path = tmp_path / "no_existe.joblib"
-        with patch.object(Settings, "DELAY_MODEL_PATH", str(missing_path)):
-            assert _load_delay_model() is None
-
-    def test_returns_none_when_load_raises(self, tmp_path):
-        broken_path = tmp_path / "roto.joblib"
-        broken_path.write_text("no es un joblib válido")
-        with patch.object(Settings, "DELAY_MODEL_PATH", str(broken_path)):
-            assert _load_delay_model() is None
-
-    def test_loads_and_caches_valid_artifact(self, tmp_path):
-        import joblib
-
-        artifact_path = tmp_path / "delay_model.joblib"
-        joblib.dump({"trained_at": "2026-01-01", "marker": "test-artifact"}, artifact_path)
-
-        with patch.object(Settings, "DELAY_MODEL_PATH", str(artifact_path)):
-            with patch("sgida.agents.analytical_agent.joblib.load", wraps=joblib.load) as spy_load:
-                first = _load_delay_model()
-                second = _load_delay_model()
-
-        assert first["marker"] == "test-artifact"
-        assert second is first
-        spy_load.assert_called_once()
+    def test_loads_once_and_caches(self, tmp_path):
+        with patch.object(Settings, "DELAY_MODEL_PATH", str(tmp_path / "m.joblib")), \
+                patch("sgida.agents.analytical_agent.DelayPredictor.load") as load:
+            first = _get_predictor()
+            second = _get_predictor()
+        assert first is second
+        load.assert_called_once()
 
 
 class TestDeriveDelayPredictionDispatcher:
     """
     Tests del despachador `_derive_delay_prediction`: decide entre el
-    modelo ML y el heurístico SQL. Ninguno de los dos caminos internos
-    se ejecuta de verdad aquí (ambos se mockean) — solo se verifica la
-    lógica de decisión.
+    modelo ML y el heurístico SQL (el modelo se simula).
     """
 
     _STATS_WITH_DATA = {
@@ -635,47 +463,49 @@ class TestDeriveDelayPredictionDispatcher:
     def test_returns_none_without_flight_historical_stats(self):
         assert _derive_delay_prediction(AnalyticsResult(), _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL) is None
 
-    @patch("sgida.agents.analytical_agent._load_delay_model")
-    def test_does_not_attempt_ml_without_flight_context(self, mock_load_model):
+    @patch("sgida.agents.analytical_agent._get_predictor")
+    def test_does_not_attempt_ml_without_flight_context(self, mock_get_predictor):
         analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
         prediction = _derive_delay_prediction(analytics_result, None)
 
-        mock_load_model.assert_not_called()
+        mock_get_predictor.assert_not_called()
         assert prediction == _derive_delay_prediction_heuristic(analytics_result)
 
-    @patch("sgida.agents.analytical_agent._load_delay_model", return_value=None)
-    def test_falls_back_to_heuristic_when_model_not_available(self, mock_load_model):
+    @patch("sgida.agents.analytical_agent._get_predictor", return_value=None)
+    def test_falls_back_to_heuristic_when_model_not_available(self, mock_get_predictor):
         analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
         prediction = _derive_delay_prediction(analytics_result, _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL)
 
         assert prediction == _derive_delay_prediction_heuristic(analytics_result)
 
-    @patch("sgida.agents.analytical_agent._derive_delay_prediction_ml")
-    @patch("sgida.agents.analytical_agent._load_delay_model")
-    def test_uses_ml_prediction_when_available(self, mock_load_model, mock_derive_ml):
-        mock_load_model.return_value = {"fake": "artifact"}
+    @patch("sgida.agents.analytical_agent._get_predictor")
+    def test_uses_ml_prediction_when_available(self, mock_get_predictor):
         ml_prediction = {
             "expected_dep_delay_min": 12.0, "expected_arr_delay_min": 18.0,
             "is_disruption": True, "confidence": 0.8, "main_cause": "weather",
+            "disruption_probability": 0.8,
         }
-        mock_derive_ml.return_value = ml_prediction
+        mock_get_predictor.return_value.predict.return_value = ml_prediction
 
         analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
         prediction = _derive_delay_prediction(analytics_result, _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL)
 
         assert prediction == ml_prediction
 
-    @patch("sgida.agents.analytical_agent._derive_delay_prediction_ml", return_value=None)
-    @patch("sgida.agents.analytical_agent._load_delay_model")
-    def test_falls_back_to_heuristic_when_ml_returns_none(self, mock_load_model, mock_derive_ml):
-        # El modelo está cargado, pero no pudo inferir (p.ej. features
-        # incompletas) — no debe dejar al sistema sin predicción.
-        mock_load_model.return_value = {"fake": "artifact"}
+    @patch("sgida.agents.analytical_agent._get_predictor")
+    def test_falls_back_to_heuristic_when_ml_returns_none(self, mock_get_predictor):
+        # El modelo está cargado pero no pudo predecir (ruta sin historial,
+        # datos incompletos): no debe dejar al sistema sin predicción.
+        mock_get_predictor.return_value.predict.return_value = None
 
         analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
         prediction = _derive_delay_prediction(analytics_result, _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL)
 
         assert prediction == _derive_delay_prediction_heuristic(analytics_result)
+
+    def test_heuristic_probability_is_historical_share(self):
+        analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
+        assert _derive_delay_prediction_heuristic(analytics_result)["disruption_probability"] == 0.2
 
 
 @pytest.mark.requires_db

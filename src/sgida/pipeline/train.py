@@ -1,46 +1,31 @@
 """
 src/sgida/pipeline/train.py
 ===========================
-Script de entrenamiento offline del modelo predictivo de retrasos
-(evolutivo `prediccion-ml-real`).
+`sgida-train`: banco de comparación del modelo de retrasos
+(evolutivo B7-comparacion-modelos-mlflow; sustituye al entrenamiento
+único de Random Forest de prediccion-ml-real).
 
-Sustituye el heurístico SQL de `_derive_delay_prediction`
-(src/sgida/agents/analytical_agent.py) por dos modelos scikit-learn entrenados
-sobre el histórico completo de `analytical_db.duckdb`:
-
-  - Un RandomForestRegressor multi-salida que predice
-    (DepDelayMinutes, ArrDelayMinutes).
-  - Un RandomForestClassifier que predice la causa dominante de
-    retraso (carrier | weather | nas | security | late_aircraft |
-    unknown), con "unknown" para vuelos sin causa de retraso
-    atribuida (todas las columnas de causa a 0/NULL) — mismo valor
-    que ya usa `DelayPrediction.main_cause` para "sin datos".
-
-`is_disruption` NO tiene modelo propio: se deriva en tiempo de
-inferencia aplicando el mismo umbral que ya usa el sistema
-(Settings.DELAY_THRESHOLD_MINUTES) sobre la predicción de retraso en
-llegada. Entrenar un tercer modelo para esto sería redundante.
-
-Split temporal (no aleatorio): se entrena con vuelos de 2018-2022 y se
-evalúa con 2023, para evitar fuga de información entre vuelos muy
-correlacionados (misma ruta/temporada) y simular el caso de uso real
-(predecir sobre el futuro, no interpolar dentro del mismo periodo).
-
-Por tamaño del dataset (30M+ filas) y ausencia de GPU, el entrenamiento
-usa una muestra (reservoir sampling de DuckDB, barato en una sola
-pasada) en vez de las filas completas — ver TRAIN_SAMPLE_ROWS /
-TEST_SAMPLE_ROWS.
+Pasos:
+  1. Datos (DuckDB, solo lectura): tablas de referencia con todos los
+     vuelos de 2018-2021 y muestras de train / validación 2022 / test 2023.
+  2. Features con `sgida.ml.features` (el mismo código que en inferencia).
+  3. Cada familia (heurístico, logística, RF, LightGBM, CatBoost) entrena
+     sus tareas; se mide en test 2023, se calcula tamaño y latencia, y se
+     registra como un run hijo en MLflow.
+  4. Elección (menor Brier dentro de los límites) y guardado del
+     artefacto, la curva de calibración y la model card.
 
 Uso:
-    sgida-train
-
-Salida:
-    data/models/delay_model.joblib (artefacto cargado por
-    src/sgida/agents/analytical_agent.py en tiempo de ejecución).
+    uv sync --group train
+    uv run sgida-train                       # entrenamiento completo → models/ y docs/
+    uv run sgida-train --sample-rows 50000   # prueba rápida → data/models/ (no publica)
+    uv run sgida-train --families lightgbm,heuristic --no-mlflow
 """
 
 from __future__ import annotations
 
+import argparse
+import importlib.metadata
 import sys
 import time
 from datetime import datetime, timezone
@@ -49,353 +34,354 @@ from typing import Any
 
 import duckdb
 import joblib
-import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    mean_absolute_error,
-    root_mean_squared_error,
-)
-from sklearn.preprocessing import OrdinalEncoder
 
-from sgida.config.settings import Settings
+from sgida.config.settings import PROJECT_ROOT, Settings
+from sgida.ml.features import FEATURES, SMOOTHING_WEIGHT, build_features, build_reference_tables
+from sgida.ml.predictor import FORMAT_VERSION, DelayPredictor
+from sgida.pipeline.training import data as data_module
+from sgida.pipeline.training import evaluate, model_card
+from sgida.pipeline.training.families import FAMILIES, TASKS, FamilyResult, TrainingData, train_family
 
-DB_PATH = Path(Settings.DB_PATH)
-MODEL_PATH = Path(Settings.DELAY_MODEL_PATH)
+EXPERIMENT_NAME = "sgida-delay-model"
+LIBRARIES = ["scikit-learn", "lightgbm", "catboost", "pandas", "numpy", "mlflow"]
 
-TRAIN_YEARS_MAX = 2022          # Entrena con Year <= este valor.
-TEST_YEAR = 2023                # Evalúa con Year == este valor.
 
-TRAIN_SAMPLE_ROWS = 1_000_000   # Reservoir sample de DuckDB (una pasada).
-TEST_SAMPLE_ROWS = 300_000
-DISPERSION_REFERENCE_SAMPLE = 5_000  # Submuestra para calibrar `confidence`.
+def log(message: str) -> None:
+    print(f"[sgida-train {datetime.now():%H:%M:%S}] {message}", flush=True)
 
-RANDOM_STATE = 42
-N_ESTIMATORS = 150
-MAX_DEPTH = 20
 
-CATEGORICAL_COLUMNS = ["airline", "origin", "destination"]
-NUMERIC_COLUMNS = ["month", "scheduled_dep_hour", "distance"]
-FEATURE_COLUMNS = CATEGORICAL_COLUMNS + NUMERIC_COLUMNS
+def _require_training_dependencies() -> None:
+    missing = []
+    for module in ("mlflow", "lightgbm", "catboost", "matplotlib"):
+        try:
+            __import__(module)
+        except ImportError:
+            missing.append(module)
+    if missing:
+        sys.exit(
+            f"Faltan dependencias de entrenamiento ({', '.join(missing)}). "
+            "Instálalas con: uv sync --group train"
+        )
 
-CAUSE_COLUMNS = [
-    "carrier_delay",
-    "weather_delay",
-    "nas_delay",
-    "security_delay",
-    "late_aircraft_delay",
-]
-CAUSE_LABELS = {
-    "carrier_delay": "carrier",
-    "weather_delay": "weather",
-    "nas_delay": "nas",
-    "security_delay": "security",
-    "late_aircraft_delay": "late_aircraft",
-}
-# Orden de desempate: replica el CASE de src/sgida/tools/analytical_tools.py::
-# get_flight_historical_stats (carrier > weather > nas > late_aircraft,
-# "security" solo como ELSE final).
-CAUSE_TIEBREAK_ORDER = ["carrier_delay", "weather_delay", "nas_delay", "late_aircraft_delay"]
 
-UNKNOWN_CAUSE = "unknown"
+def library_versions() -> dict[str, str]:
+    versions = {}
+    for name in LIBRARIES:
+        try:
+            versions[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = "no instalada"
+    return versions
 
 
 # ---------------------------------------------------------------------------
-# Carga de datos (DuckDB, reservoir sample de una sola pasada)
+# Datos
 # ---------------------------------------------------------------------------
 
-def _load_sample(con: duckdb.DuckDBPyConnection, year_filter: str, sample_rows: int) -> pd.DataFrame:
-    # OJO: `USING SAMPLE` debe aplicarse sobre una subconsulta ya filtrada.
-    # Si el WHERE va al mismo nivel que el FROM + USING SAMPLE, DuckDB
-    # muestrea ANTES de filtrar (sobre la tabla física completa) y el
-    # filtro se aplica después sobre esa muestra ya reducida, devolviendo
-    # muchas menos filas de las pedidas (verificado empíricamente: pedir
-    # 8000 filas de Year=2023 sin subconsulta devolvía ~500, no ~8000).
-    #
-    # OJO 2: `CRSDepTime // 100` (división entera), NUNCA
-    # `CAST(CRSDepTime / 100 AS INTEGER)`. `/` entre BIGINTs en DuckDB
-    # hace división real (float) y el CAST posterior REDONDEA, no
-    # trunca: 2359/100 = 23.59 -> CAST redondea a 24, una hora
-    # inexistente. Bug detectado en src/sgida/tools/analytical_tools.py al
-    # ejecutar la suite completa de este evolutivo (pre-existente, no
-    # se corrige allí porque está fuera de alcance de prediccion-ml-real).
-    sql = f"""
-        SELECT * FROM (
-            SELECT
-                Marketing_Airline_Network                    AS airline,
-                OriginCityName                                AS origin,
-                DestCityName                                  AS destination,
-                Month                                         AS month,
-                (CRSDepTime // 100)                            AS scheduled_dep_hour,
-                Distance                                      AS distance,
-                DepDelayMinutes                               AS dep_delay,
-                ArrDelayMinutes                               AS arr_delay,
-                COALESCE(CarrierDelay, 0)                     AS carrier_delay,
-                COALESCE(WeatherDelay, 0)                     AS weather_delay,
-                COALESCE(NASDelay, 0)                         AS nas_delay,
-                COALESCE(SecurityDelay, 0)                    AS security_delay,
-                COALESCE(LateAircraftDelay, 0)                AS late_aircraft_delay
-            FROM flights
-            WHERE {year_filter}
-              AND DepDelayMinutes IS NOT NULL
-              AND ArrDelayMinutes IS NOT NULL
-              AND Distance IS NOT NULL
-              AND CRSDepTime IS NOT NULL
-        ) USING SAMPLE {sample_rows} ROWS (reservoir, {RANDOM_STATE})
-    """
-    return con.execute(sql).fetchdf()
-
-
-def load_train_test_frames() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Carga las muestras de train (<= TRAIN_YEARS_MAX) y test (== TEST_YEAR)."""
-    print(f"[train_delay_model] Conectando a {DB_PATH} (solo lectura)...")
-    with duckdb.connect(str(DB_PATH), read_only=True) as con:
-        print(f"[train_delay_model] Cargando muestra de train (Year <= {TRAIN_YEARS_MAX}, {TRAIN_SAMPLE_ROWS:,} filas)...")
-        train_df = _load_sample(con, f"Year <= {TRAIN_YEARS_MAX}", TRAIN_SAMPLE_ROWS)
-        print(f"[train_delay_model] Cargando muestra de test (Year == {TEST_YEAR}, {TEST_SAMPLE_ROWS:,} filas)...")
-        test_df = _load_sample(con, f"Year = {TEST_YEAR}", TEST_SAMPLE_ROWS)
-    print(f"[train_delay_model] train={len(train_df):,} filas, test={len(test_df):,} filas")
-    return train_df, test_df
+def load_data(db_path: Path, train_rows: int, eval_rows: int, threshold: int):
+    log(f"Leyendo {db_path} (solo lectura)")
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        log(f"Tablas de referencia con todos los vuelos {data_module.TRAIN_YEARS[0]}-{data_module.TRAIN_YEARS[1]}")
+        counts = data_module.load_reference_counts(con, data_module.TRAIN_YEARS, threshold)
+        log(f"Muestras: train {train_rows:,} · validación {eval_rows:,} · test {eval_rows:,}")
+        train = data_module.load_sample(con, data_module.TRAIN_YEARS, train_rows)
+        val = data_module.load_sample(con, (data_module.VAL_YEAR, data_module.VAL_YEAR), eval_rows)
+        test = data_module.load_sample(con, (data_module.TEST_YEAR, data_module.TEST_YEAR), eval_rows)
+    tables = build_reference_tables(counts["route"], counts["airline"], counts["origin_hour"],
+                                    data_module.TRAIN_YEARS)
+    splits = data_module.prepare_splits(train, val, test, threshold)
+    return tables, splits
 
 
 # ---------------------------------------------------------------------------
-# Etiqueta de causa dominante (aplicada fila a fila)
+# Evaluación de una familia
 # ---------------------------------------------------------------------------
 
-def _dominant_cause_row(row: pd.Series) -> str:
-    """
-    Causa dominante para una fila: la de mayor minutos entre las 5
-    columnas de causa, con el mismo orden de desempate que usa el SQL
-    de producción. "unknown" si todas son 0 (sin causa de retraso
-    atribuida) — mismo valor que ya usa el contrato `DelayPrediction`
-    para "sin datos suficientes".
-    """
-    values = {col: row[col] for col in CAUSE_COLUMNS}
-    if max(values.values()) <= 0:
-        return UNKNOWN_CAUSE
-    best_col = max(CAUSE_TIEBREAK_ORDER, key=lambda c: (values[c], -CAUSE_TIEBREAK_ORDER.index(c)))
-    # Si el máximo real no está entre los de desempate prioritario (poco
-    # probable dado que CAUSE_TIEBREAK_ORDER cubre 4 de las 5 columnas),
-    # se compara también con security_delay explícitamente.
-    if values["security_delay"] > values[best_col]:
-        best_col = "security_delay"
-    return CAUSE_LABELS[best_col]
+def evaluate_family(
+    result: FamilyResult, test: TrainingData, test_no_date: TrainingData, tables, threshold: float
+) -> dict[str, Any]:
+    metrics: dict[str, float] = {}
+    if result.has("disruption"):
+        probability = result.proba(test)
+        for key, value in evaluate.binary_metrics(test.delayed, probability, threshold).items():
+            metrics[f"disruption.{key}"] = value
+        if result.heuristic is None:
+            raw = result.proba(test, calibrated=False)
+            metrics["disruption.brier_uncalibrated"] = evaluate.binary_metrics(test.delayed, raw, threshold)["brier"]
+        metrics["disruption.brier_no_date"] = evaluate.binary_metrics(
+            test_no_date.delayed, result.proba(test_no_date), threshold)["brier"]
+    for task in ("arr_delay", "dep_delay"):
+        if result.has(task):
+            for key, value in evaluate.regression_metrics(test.minutes(task), result.minutes(task, test)).items():
+                metrics[f"{task}.{key}"] = value
+    if result.has("cause"):
+        for key, value in evaluate.cause_metrics(test.cause, result.cause(test)).items():
+            metrics[f"cause.{key}"] = value
 
-
-def add_dominant_cause(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.copy()
-    df["dominant_cause"] = df.apply(_dominant_cause_row, axis=1)
-    return df
-
-
-# ---------------------------------------------------------------------------
-# Codificación de categóricas
-# ---------------------------------------------------------------------------
-
-def fit_encoders(train_df: pd.DataFrame) -> dict[str, OrdinalEncoder]:
-    encoders: dict[str, OrdinalEncoder] = {}
-    for col in CATEGORICAL_COLUMNS:
-        encoder = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)
-        encoder.fit(train_df[[col]])
-        encoders[col] = encoder
-    return encoders
-
-
-def encode_features(df: pd.DataFrame, encoders: dict[str, OrdinalEncoder]) -> np.ndarray:
-    columns = []
-    for col in CATEGORICAL_COLUMNS:
-        columns.append(encoders[col].transform(df[[col]]))
-    for col in NUMERIC_COLUMNS:
-        columns.append(df[[col]].to_numpy())
-    return np.hstack(columns)
-
-
-# ---------------------------------------------------------------------------
-# Baseline heurístico (para comparar métricas), calculado SOLO con train
-# ---------------------------------------------------------------------------
-
-def _heuristic_baseline_predictions(train_df: pd.DataFrame, test_df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Replica el heurístico actual (medias por combinación exacta
-    aerolínea+ruta+mes+hora) usando SOLO datos de train, aplicado a
-    test — equivalente offline de lo que hoy hace
-    `get_flight_historical_stats` sobre el histórico completo, para
-    poder comparar de forma justa contra el mismo test set del modelo.
-    """
-    group_cols = ["airline", "origin", "destination", "month", "scheduled_dep_hour"]
-    agg = train_df.groupby(group_cols).agg(
-        dep_delay_pred=("dep_delay", "mean"),
-        arr_delay_pred=("arr_delay", "mean"),
-        **{f"{c}_mean": (c, "mean") for c in CAUSE_COLUMNS},
-    ).reset_index()
-
-    def _group_dominant_cause(row: pd.Series) -> str:
-        values = {c: row[f"{c}_mean"] for c in CAUSE_COLUMNS}
-        if max(values.values()) <= 0:
-            return UNKNOWN_CAUSE
-        best_col = max(CAUSE_TIEBREAK_ORDER, key=lambda c: (values[c], -CAUSE_TIEBREAK_ORDER.index(c)))
-        if values["security_delay"] > values[best_col]:
-            best_col = "security_delay"
-        return CAUSE_LABELS[best_col]
-
-    agg["dominant_cause_pred"] = agg.apply(_group_dominant_cause, axis=1)
-
-    merged = test_df.merge(agg, on=group_cols, how="left")
-
-    global_dep_mean = train_df["dep_delay"].mean()
-    global_arr_mean = train_df["arr_delay"].mean()
-    merged["dep_delay_pred"] = merged["dep_delay_pred"].fillna(global_dep_mean)
-    merged["arr_delay_pred"] = merged["arr_delay_pred"].fillna(global_arr_mean)
-    merged["dominant_cause_pred"] = merged["dominant_cause_pred"].fillna(UNKNOWN_CAUSE)
-    return merged
-
-
-# ---------------------------------------------------------------------------
-# Entrenamiento y evaluación
-# ---------------------------------------------------------------------------
-
-def train_and_evaluate(train_df: pd.DataFrame, test_df: pd.DataFrame) -> dict[str, Any]:
-    train_df = add_dominant_cause(train_df)
-    test_df = add_dominant_cause(test_df)
-
-    encoders = fit_encoders(train_df)
-    x_train = encode_features(train_df, encoders)
-    x_test = encode_features(test_df, encoders)
-
-    y_train_reg = train_df[["dep_delay", "arr_delay"]].to_numpy()
-    y_test_reg = test_df[["dep_delay", "arr_delay"]].to_numpy()
-
-    y_train_cls = train_df["dominant_cause"].to_numpy()
-    y_test_cls = test_df["dominant_cause"].to_numpy()
-
-    print(f"[train_delay_model] Entrenando RandomForestRegressor (n_estimators={N_ESTIMATORS}, max_depth={MAX_DEPTH})...")
-    start = time.perf_counter()
-    regressor = RandomForestRegressor(
-        n_estimators=N_ESTIMATORS,
-        max_depth=MAX_DEPTH,
-        random_state=RANDOM_STATE,
-        n_jobs=-1,
-    )
-    regressor.fit(x_train, y_train_reg)
-    print(f"[train_delay_model] Regresor entrenado en {time.perf_counter() - start:.1f}s")
-
-    print("[train_delay_model] Entrenando RandomForestClassifier (causa dominante)...")
-    start = time.perf_counter()
-    classifier = RandomForestClassifier(
-        n_estimators=N_ESTIMATORS,
-        max_depth=MAX_DEPTH,
-        random_state=RANDOM_STATE,
-        n_jobs=-1,
-        class_weight="balanced",
-    )
-    classifier.fit(x_train, y_train_cls)
-    print(f"[train_delay_model] Clasificador entrenado en {time.perf_counter() - start:.1f}s")
-
-    # --- Métricas del modelo ML -------------------------------------------
-    pred_reg = regressor.predict(x_test)
-    pred_cls = classifier.predict(x_test)
-
-    ml_metrics = {
-        "dep_delay_mae": float(mean_absolute_error(y_test_reg[:, 0], pred_reg[:, 0])),
-        "dep_delay_rmse": float(root_mean_squared_error(y_test_reg[:, 0], pred_reg[:, 0])),
-        "arr_delay_mae": float(mean_absolute_error(y_test_reg[:, 1], pred_reg[:, 1])),
-        "arr_delay_rmse": float(root_mean_squared_error(y_test_reg[:, 1], pred_reg[:, 1])),
-        "main_cause_accuracy": float(accuracy_score(y_test_cls, pred_cls)),
-        "main_cause_f1_macro": float(f1_score(y_test_cls, pred_cls, average="macro")),
-    }
-
-    # --- Métricas del baseline heurístico (mismo test set) -----------------
-    baseline_df = _heuristic_baseline_predictions(train_df, test_df)
-    heuristic_metrics = {
-        "dep_delay_mae": float(mean_absolute_error(baseline_df["dep_delay"], baseline_df["dep_delay_pred"])),
-        "dep_delay_rmse": float(root_mean_squared_error(baseline_df["dep_delay"], baseline_df["dep_delay_pred"])),
-        "arr_delay_mae": float(mean_absolute_error(baseline_df["arr_delay"], baseline_df["arr_delay_pred"])),
-        "arr_delay_rmse": float(root_mean_squared_error(baseline_df["arr_delay"], baseline_df["arr_delay_pred"])),
-        "main_cause_accuracy": float(accuracy_score(baseline_df["dominant_cause"], baseline_df["dominant_cause_pred"])),
-        "main_cause_f1_macro": float(f1_score(baseline_df["dominant_cause"], baseline_df["dominant_cause_pred"], average="macro")),
-    }
-
-    # --- Referencia de dispersión entre árboles, para `confidence` --------
-    # Submuestra pequeña de test: calcular, por fila, la desviación típica
-    # de la predicción de ArrDelayMinutes entre los árboles individuales
-    # del Random Forest, y quedarse con la media como constante de
-    # calibración. analytical_agent normaliza la dispersión de cada
-    # inferencia nueva contra esta referencia (ver `_derive_delay_prediction_ml`).
-    rng = np.random.default_rng(RANDOM_STATE)
-    sample_size = min(DISPERSION_REFERENCE_SAMPLE, x_test.shape[0])
-    sample_idx = rng.choice(x_test.shape[0], size=sample_size, replace=False)
-    x_dispersion_sample = x_test[sample_idx]
-    tree_preds = np.stack([tree.predict(x_dispersion_sample) for tree in regressor.estimators_])
-    arr_delay_std_per_row = tree_preds[:, :, 1].std(axis=0)
-    arr_delay_dispersion_reference = float(arr_delay_std_per_row.mean())
-
-    metrics = {
-        "ml": ml_metrics,
-        "heuristic_baseline": heuristic_metrics,
-        "arr_delay_dispersion_reference": arr_delay_dispersion_reference,
-    }
-
-    return {
-        "regressor": regressor,
-        "classifier": classifier,
-        "encoders": encoders,
+    info: dict[str, Any] = {
+        "publishable": result.publishable,
+        "train_seconds": result.train_seconds,
         "metrics": metrics,
+        "size_mb": None,
+        "latency_ms": None,
+    }
+    if result.publishable:
+        artifact = build_artifact(result, tables, {}, {}, threshold)
+        info["size_mb"] = evaluate.serialized_size_mb(artifact)
+        predictor = DelayPredictor(artifact)
+        row = test.raw.iloc[0]
+        context = {"airline": row["airline"], "origin": row["origin"], "destination": row["destination"],
+                   "month": int(row["month"]), "scheduled_dep": int(row["dep_hour"]) * 100,
+                   "flight_date": str(row["flight_date"])[:10] if str(row["flight_date"]) != "NaT" else None}
+        info["latency_ms"] = evaluate.median_latency_ms(lambda: predictor.predict(context))
+    return info
+
+
+def build_artifact(result: FamilyResult, tables, data_info: dict, metrics: dict, threshold: float) -> dict:
+    # Ya evaluado en test: a partir de aquí se predice vuelo a vuelo.
+    for model in result.models.values():
+        model.use_single_thread()
+    return {
+        "format_version": FORMAT_VERSION,
+        "family": result.name,
+        "models": {task: result.models[task] for task in TASKS},
+        "tables": tables,
+        "features": FEATURES,
+        "threshold_minutes": Settings.DELAY_THRESHOLD_MINUTES,
+        "probability_threshold": threshold,
+        "params": result.params,
+        "best_iterations": result.best_iterations,
+        "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "data": data_info,
+        "metrics": metrics,
+        "library_versions": library_versions(),
     }
 
 
 # ---------------------------------------------------------------------------
-# Serialización del artefacto
+# MLflow
 # ---------------------------------------------------------------------------
 
-def save_artifact(result: dict[str, Any], train_rows: int, test_rows: int) -> None:
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    artifact = {
-        "regressor": result["regressor"],
-        "classifier": result["classifier"],
-        "encoders": result["encoders"],
-        "feature_columns": FEATURE_COLUMNS,
-        "categorical_columns": CATEGORICAL_COLUMNS,
-        "numeric_columns": NUMERIC_COLUMNS,
-        "label_classes": list(result["classifier"].classes_),
-        "trained_at": datetime.now(timezone.utc).isoformat(),
-        "dataset_row_count": {"train": train_rows, "test": test_rows},
-        "metrics": result["metrics"],
-    }
-    joblib.dump(artifact, MODEL_PATH)
-    print(f"[train_delay_model] Artefacto guardado en {MODEL_PATH}")
+def _artifact_location(tracking_uri: str) -> str | None:
+    """Con SQLite, los ficheros (gráficos, modelo) van a `artifacts/` junto a la base."""
+    if tracking_uri.startswith("sqlite:///"):
+        return (Path(tracking_uri.removeprefix("sqlite:///")).parent / "artifacts").resolve().as_uri()
+    return None
 
 
-def _print_summary(result: dict[str, Any]) -> None:
-    metrics = result["metrics"]
-    print()
-    print("=" * 60)
-    print("MODELO PREDICTIVO ENTRENADO")
-    print("=" * 60)
-    print(f"{'Métrica':<24}{'Modelo ML':>15}{'Heurístico':>15}")
-    ml = metrics["ml"]
-    heur = metrics["heuristic_baseline"]
-    for key in ml:
-        print(f"{key:<24}{ml[key]:>15.3f}{heur[key]:>15.3f}")
-    print(f"\nReferencia dispersión (arr_delay): {metrics['arr_delay_dispersion_reference']:.3f} min")
-    print()
+class Tracker:
+    """Envoltorio mínimo de MLflow para poder desactivarlo con --no-mlflow."""
+
+    def __init__(self, enabled: bool, tracking_uri: str) -> None:
+        self.enabled = enabled
+        if not enabled:
+            return
+        import mlflow
+
+        self.mlflow = mlflow
+        mlflow.set_tracking_uri(tracking_uri)
+        if mlflow.get_experiment_by_name(EXPERIMENT_NAME) is None:
+            mlflow.create_experiment(EXPERIMENT_NAME, artifact_location=_artifact_location(tracking_uri))
+        mlflow.set_experiment(EXPERIMENT_NAME)
+
+    def start(self, name: str, nested: bool = False):
+        if not self.enabled:
+            from contextlib import nullcontext
+            return nullcontext()
+        return self.mlflow.start_run(run_name=name, nested=nested)
+
+    def params(self, params: dict) -> None:
+        if self.enabled and params:
+            self.mlflow.log_params({k: str(v)[:500] for k, v in params.items()})
+
+    def metrics(self, metrics: dict) -> None:
+        if self.enabled:
+            self.mlflow.log_metrics({k: float(v) for k, v in metrics.items() if v is not None})
+
+    def tags(self, tags: dict) -> None:
+        if self.enabled:
+            self.mlflow.set_tags(tags)
+
+    def artifact(self, path: Path) -> None:
+        if self.enabled and path.exists():
+            self.mlflow.log_artifact(str(path))
 
 
 # ---------------------------------------------------------------------------
-# Entrypoint
+# Orquestación
 # ---------------------------------------------------------------------------
 
-def main() -> None:
-    """Punto de entrada del comando `sgida-train`."""
+def run(
+    families: list[str],
+    tables,
+    splits,
+    output_model: Path,
+    output_card: Path,
+    output_plot: Path,
+    tracker: Tracker,
+    params_override: dict[str, dict] | None = None,
+    data_info: dict | None = None,
+) -> dict[str, Any]:
+    threshold = Settings.DISRUPTION_PROBABILITY_THRESHOLD
+    log("Calculando features")
+    train = TrainingData(splits.train, build_features(splits.train, tables))
+    early = TrainingData(splits.val_early_stopping, build_features(splits.val_early_stopping, tables))
+    calibration = TrainingData(splits.val_calibration, build_features(splits.val_calibration, tables))
+    test = TrainingData(splits.test, build_features(splits.test, tables))
+    no_date = splits.test.assign(flight_date=pd.NaT)
+    test_no_date = TrainingData(no_date, build_features(no_date, tables))
+
+    data_info = data_info or {}
+    data_info.update({
+        "train_years": f"{data_module.TRAIN_YEARS[0]}-{data_module.TRAIN_YEARS[1]}",
+        "val_year": data_module.VAL_YEAR, "test_year": data_module.TEST_YEAR,
+        "train_rows": len(splits.train),
+        "val_rows": len(splits.val_early_stopping) + len(splits.val_calibration),
+        "test_rows": len(splits.test),
+        "train_delay_rate": float(splits.train["delayed"].mean()),
+        "test_delay_rate": float(splits.test["delayed"].mean()),
+    })
+
+    summary: dict[str, dict[str, Any]] = {}
+    results: dict[str, FamilyResult] = {}
+    curves = {}
+    with tracker.start(f"comparacion-{datetime.now():%Y%m%d-%H%M}"):
+        tracker.params({**data_info, "date_mask_rate": data_module.DATE_MASK_RATE,
+                        "smoothing_weight": SMOOTHING_WEIGHT, "random_state": data_module.RANDOM_STATE,
+                        "probability_threshold": threshold, "features": ",".join(FEATURES),
+                        **{f"version.{k}": v for k, v in library_versions().items()}})
+        for name in families:
+            log(f"Entrenando {name}")
+            result = train_family(name, train, early, calibration, (params_override or {}).get(name))
+            log(f"  {name}: {result.train_seconds:.0f} s; evaluando en test")
+            info = evaluate_family(result, test, test_no_date, tables, threshold)
+            summary[name], results[name] = info, result
+            if result.has("disruption"):
+                curves[model_card.FAMILY_LABELS[name]] = (test.delayed, result.proba(test))
+            with tracker.start(name, nested=True):
+                tracker.params({**result.params, **{f"best_iteration.{k}": v
+                                                    for k, v in result.best_iterations.items()}})
+                tracker.metrics({**info["metrics"], "train_seconds": info["train_seconds"],
+                                 "size_mb": info["size_mb"], "latency_ms": info["latency_ms"]})
+                tracker.tags({"family": name, "publishable": str(info["publishable"])})
+            m = info["metrics"]
+            minutes = f"MAE llegada {m['arr_delay.mae']:.2f}" if "arr_delay.mae" in m else "sin minutos"
+            log(f"  {name}: Brier {m.get('disruption.brier', float('nan')):.4f} · {minutes}")
+
+        winner, reasons = evaluate.select_family(summary)
+        tracker.tags({"winner": str(winner)})
+        output_plot.parent.mkdir(parents=True, exist_ok=True)
+        evaluate.calibration_plot(curves, output_plot)
+        tracker.artifact(output_plot)
+
+        if winner is None:
+            log("Ninguna familia cumple los límites; no se guarda modelo.")
+            return {"winner": None, "summary": summary, "reasons": reasons}
+
+        artifact = build_artifact(results[winner], tables, data_info, summary[winner]["metrics"], threshold)
+        output_model.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(artifact, output_model, compress=3)
+        log(f"Ganadora: {winner}. Modelo guardado en {output_model}")
+        tracker.artifact(output_model)
+
+        card = model_card.render(_card_context(winner, summary, reasons, artifact, data_info,
+                                                output_model, output_card, output_plot, threshold))
+        output_card.parent.mkdir(parents=True, exist_ok=True)
+        output_card.write_text(card, encoding="utf-8")
+        tracker.artifact(output_card)
+        log(f"Model card en {output_card}")
+
+    return {"winner": winner, "summary": summary, "reasons": reasons}
+
+
+def _card_context(winner, summary, reasons, artifact, data_info, output_model, output_card, output_plot,
+                  threshold) -> dict[str, Any]:
+    info = summary[winner]
+    m = info["metrics"]
+    rate = data_info["test_delay_rate"]
     try:
-        train_df, test_df = load_train_test_frames()
-        result = train_and_evaluate(train_df, test_df)
-        save_artifact(result, len(train_df), len(test_df))
-        _print_summary(result)
-    except Exception as exc:
-        print(f"[ERROR] {exc}", file=sys.stderr)
-        raise
+        image = output_plot.relative_to(output_card.parent).as_posix()
+    except ValueError:
+        image = output_plot.name if output_plot.parent == output_card.parent else output_plot.as_posix()
+    versions = artifact["library_versions"]
+    return {
+        "generated_at": artifact["trained_at"],
+        "family": model_card.FAMILY_LABELS[winner],
+        "size_mb": f"{Path(output_model).stat().st_size / 1_000_000:.1f}",
+        "threshold_minutes": Settings.DELAY_THRESHOLD_MINUTES,
+        "probability_threshold": threshold,
+        "latency_ms": f"{info['latency_ms']:.1f}",
+        "data_rows": "\n".join([
+            f"| Entrenamiento | {data_info['train_years']} · {data_info['train_rows']:,} vuelos (muestra) |",
+            f"| Validación | {data_info['val_year']} · {data_info['val_rows']:,} vuelos (mitad parada temprana, mitad calibración) |",
+            f"| Test | {data_info['test_year']} · {data_info['test_rows']:,} vuelos |",
+            f"| Tasa de retraso > {Settings.DELAY_THRESHOLD_MINUTES} min | train {data_info['train_delay_rate']:.1%} · test {rate:.1%} |",
+        ]),
+        "smoothing_weight": SMOOTHING_WEIGHT,
+        "date_mask_pct": round(data_module.DATE_MASK_RATE * 100),
+        "features": ", ".join(f"`{f}`" for f in FEATURES),
+        "test_year": data_info["test_year"],
+        "comparison_table": model_card.comparison_table(summary),
+        "baseline_brier": f"{rate * (1 - rate):.3f}",
+        "max_mb": f"{evaluate.MAX_ARTIFACT_MB:.0f}",
+        "max_ms": f"{evaluate.MAX_LATENCY_MS:.0f}",
+        "selection_table": model_card.selection_table(reasons),
+        "calibration_image": image,
+        "winner_positive_rate": f"{m['disruption.predicted_positive_rate'] * 100:.1f}",
+        "winner_precision": f"{m['disruption.precision'] * 100:.1f}",
+        "winner_recall": f"{m['disruption.recall'] * 100:.1f}",
+        "random_state": data_module.RANDOM_STATE,
+        # Ruta relativa a la raíz si es la de por defecto: la model card se
+        # versiona y no debe llevar rutas de la máquina de quien entrena.
+        "tracking_uri": Settings.MLFLOW_TRACKING_URI.replace(
+            "sqlite:///" + PROJECT_ROOT.as_posix() + "/", "sqlite:///"),
+        "library_versions": ", ".join(f"{k} {v}" for k, v in versions.items()),
+    }
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Punto de entrada del comando `sgida-train`."""
+    parser = argparse.ArgumentParser(prog="sgida-train", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--sample-rows", type=int, default=None,
+                        help="Prueba rápida: filas de train (validación y test, el 30 %%). "
+                             "Escribe en data/models/ y no publica el modelo.")
+    parser.add_argument("--families", default=",".join(FAMILIES),
+                        help=f"Familias separadas por comas (por defecto todas: {','.join(FAMILIES)})")
+    parser.add_argument("--no-mlflow", action="store_true", help="No registrar en MLflow")
+    args = parser.parse_args(argv)
+
+    _require_training_dependencies()
+    families = [f.strip() for f in args.families.split(",") if f.strip()]
+    unknown = set(families) - set(FAMILIES)
+    if unknown:
+        sys.exit(f"Familias desconocidas: {', '.join(sorted(unknown))}")
+
+    trial = args.sample_rows is not None
+    train_rows = args.sample_rows or data_module.TRAIN_ROWS
+    eval_rows = max(1000, int(train_rows * 0.3)) if trial else data_module.TEST_ROWS
+    if trial:
+        out_dir = Path(Settings.DATA_DIR) / "models"
+        output_model = out_dir / "delay_model_prueba.joblib"
+        output_card = out_dir / "model_card_prueba.md"
+        output_plot = out_dir / "calibration_prueba.png"
+    else:
+        output_model = Path(Settings.DELAY_MODEL_PATH)
+        output_card = PROJECT_ROOT / "docs" / "model_card.md"
+        output_plot = PROJECT_ROOT / "docs" / "img" / "calibration.png"
+
+    start = time.perf_counter()
+    tables, splits = load_data(Path(Settings.DB_PATH), train_rows, eval_rows, Settings.DELAY_THRESHOLD_MINUTES)
+    tracker = Tracker(not args.no_mlflow, Settings.MLFLOW_TRACKING_URI)
+    outcome = run(families, tables, splits, output_model, output_card, output_plot, tracker,
+                  data_info={"mode": "prueba" if trial else "completo"})
+
+    print()
+    print(model_card.comparison_table(outcome["summary"]))
+    print()
+    for name, reason in outcome["reasons"].items():
+        print(f"  {name}: {reason}")
+    log(f"Terminado en {(time.perf_counter() - start) / 60:.1f} min")
 
 
 if __name__ == "__main__":
