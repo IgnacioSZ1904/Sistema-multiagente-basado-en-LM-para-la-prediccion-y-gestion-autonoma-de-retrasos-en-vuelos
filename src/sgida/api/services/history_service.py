@@ -1,72 +1,78 @@
 """
 src/sgida/api/services/history_service.py
 =========================================
-Historial en memoria de la actividad reciente del sistema, para
-alimentar el panel de estado del frontend (vuelos en riesgo, decisiones
-de los agentes, métricas de rendimiento global).
+Actividad reciente y métricas globales para el panel de estado del
+frontend (vuelos en riesgo, decisiones de los agentes, métricas).
 
-Limitación conocida y documentada (TFG): es un historial EN MEMORIA del
-proceso del backend, sin persistencia en disco ni base de datos. Se
-pierde al reiniciar el backend, igual que otras simulaciones ya
-existentes en el proyecto (p. ej. el envío de notificaciones).
+Desde el evolutivo B6-streaming-historial no guarda nada propio: lee
+las respuestas terminadas de `conversation_store` (SQLite), que es la
+única fuente de verdad. Así el panel sobrevive a un reinicio del
+backend y las métricas cuentan todo el historial, no solo las últimas
+50 consultas que guardaba antes la lista en memoria.
+
+La forma de la salida no cambia, así que `GET /api/dashboard` y el
+frontend siguen igual. Una respuesta «procesada» es un mensaje del
+asistente en estado 'done' o 'error' (no cuenta 'running' ni
+'interrupted').
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+import json
 from typing import Any
 
-_MAX_HISTORY = 50
-
-_history: list[dict[str, Any]] = []
-
-
-def record_activity(query: str, optimization_criterion: str, state: dict[str, Any]) -> None:
-    """
-    Registra un resumen de una consulta ya ejecutada. Se llama tras
-    cada `run_query()` completado, desde `QueryService.execute`.
-    """
-    entry = {
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
-        "query": query,
-        "optimization_criterion": optimization_criterion,
-        "flight_context": state.get("flight_context"),
-        "delay_prediction": state.get("delay_prediction"),
-        "disruption_proposal": state.get("disruption_proposal"),
-        "error": state.get("error"),
-    }
-
-    _history.append(entry)
-    if len(_history) > _MAX_HISTORY:
-        del _history[0]
+from sgida.api.services.conversation_store import connect
 
 
 def get_recent_activity(limit: int = 20) -> list[dict[str, Any]]:
     """Devuelve la actividad más reciente primero, como máximo `limit` entradas."""
-    return list(reversed(_history))[:limit]
+    with connect() as con:
+        rows = con.execute(
+            "SELECT query, optimization_criterion, result, error, finished_at FROM messages "
+            "WHERE role = 'assistant' AND status IN ('done', 'error') "
+            "ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+
+    activity = []
+    for row in rows:
+        result = json.loads(row["result"]) if row["result"] else {}
+        activity.append({
+            "timestamp": row["finished_at"],
+            "query": row["query"],
+            "optimization_criterion": row["optimization_criterion"] or "",
+            "flight_context": result.get("flight_context"),
+            "delay_prediction": result.get("delay_prediction"),
+            "disruption_proposal": result.get("disruption_proposal"),
+            "error": row["error"],
+        })
+    return activity
 
 
 def get_metrics() -> dict[str, Any]:
     """
-    Métricas globales derivadas del historial en memoria:
-    nº de consultas procesadas, nº de disrupciones detectadas y
-    distribución de severidades entre las propuestas de disrupción.
-    """
-    total_queries = len(_history)
-    total_disruptions = sum(
-        1 for entry in _history
-        if (entry.get("delay_prediction") or {}).get("is_disruption")
-    )
+    Métricas globales: nº de consultas procesadas, nº de disrupciones
+    detectadas y distribución de severidades de las propuestas.
 
-    severity_distribution: dict[str, int] = {}
-    for entry in _history:
-        proposal = entry.get("disruption_proposal")
-        if proposal:
-            severity = proposal.get("severity", "unknown")
-            severity_distribution[severity] = severity_distribution.get(severity, 0) + 1
+    `json_extract` lee un campo dentro del JSON guardado en `result`
+    (un `true` de JSON se lee como 1; un `null`, como NULL).
+    """
+    with connect() as con:
+        total_queries, total_disruptions = con.execute(
+            "SELECT COUNT(*), "
+            "COALESCE(SUM(json_extract(result, '$.delay_prediction.is_disruption') = 1), 0) "
+            "FROM messages WHERE role = 'assistant' AND status IN ('done', 'error')"
+        ).fetchone()
+        severities = con.execute(
+            "SELECT COALESCE(json_extract(result, '$.disruption_proposal.severity'), 'unknown') "
+            "AS severity, COUNT(*) AS n FROM messages "
+            "WHERE role = 'assistant' AND status IN ('done', 'error') "
+            "AND json_extract(result, '$.disruption_proposal') IS NOT NULL "
+            "GROUP BY severity ORDER BY severity"
+        ).fetchall()
 
     return {
         "total_queries": total_queries,
         "total_disruptions": total_disruptions,
-        "severity_distribution": severity_distribution,
+        "severity_distribution": {row["severity"]: row["n"] for row in severities},
     }

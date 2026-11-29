@@ -28,7 +28,7 @@ del routing.
 from __future__ import annotations
 
 import time
-from typing import Callable, cast
+from typing import Any, Callable, Iterator, cast
 
 from langgraph.graph import END, StateGraph
 
@@ -171,3 +171,35 @@ def run_query(user_query: str, optimization_criterion: str | None = None) -> SGI
     """
     app = build_graph()
     return cast(SGIDAState, app.invoke(initial_state(user_query, optimization_criterion)))
+
+
+def stream_query(
+    user_query: str, optimization_criterion: str | None = None
+) -> Iterator[tuple[str, str, dict[str, Any]]]:
+    """
+    Igual que `run_query`, pero va informando de cada paso del grafo
+    (evolutivo B6-streaming-historial). Es un generador que produce:
+
+        ("update", <nodo>, <campos que ese nodo ha cambiado>)   por cada nodo
+        ("final", "", <estado final completo>)                  una vez, al final
+
+    Se piden dos modos de stream a la vez:
+      - "updates": tras cada nodo, solo lo que ese nodo devolvió. Dice
+        QUÉ nodo acaba de terminar y qué ha producido.
+      - "values": tras cada nodo, el estado completo. Solo se usa el
+        último, que es el estado final. Así no hay que reconstruirlo
+        sumando "updates" a mano (LangGraph fusiona algunos campos con
+        reglas propias, p. ej. `messages` usa el reducer `add_messages`).
+    """
+    app = build_graph()
+    final_state: dict[str, Any] | None = None
+    for mode, chunk in app.stream(
+        initial_state(user_query, optimization_criterion),
+        stream_mode=["updates", "values"],
+    ):
+        if mode == "updates":
+            for node, changes in chunk.items():
+                yield "update", node, changes or {}
+        else:
+            final_state = chunk
+    yield "final", "", cast(dict[str, Any], final_state)

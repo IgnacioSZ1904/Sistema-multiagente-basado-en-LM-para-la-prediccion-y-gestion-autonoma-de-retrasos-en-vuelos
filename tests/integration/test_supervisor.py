@@ -23,7 +23,7 @@ from langchain_core.messages import AIMessage
 
 from sgida.agents.communication_agent import CommunicationOutput
 from sgida.graph.state import SGIDAState, initial_state
-from sgida.graph.supervisor import build_graph, supervisor
+from sgida.graph.supervisor import build_graph, stream_query, supervisor
 
 
 def _copy_state(state: dict) -> SGIDAState:
@@ -225,3 +225,41 @@ class TestFullGraphEndToEnd:
         assert final_state["final_response"] == "Respuesta forzada por límite de iteraciones."
         assert final_state["disruption_proposal"] is None
         assert final_state["delay_prediction"]["is_disruption"] is True
+
+
+@pytest.mark.requires_db
+class TestStreamQuery:
+    """`stream_query` (evolutivo B6-streaming-historial) con los LLM mockeados."""
+
+    @patch("sgida.agents.communication_agent.get_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
+    def test_yields_each_node_in_order_and_final_state_last(
+        self, mock_analytical_llm, mock_communication_llm,
+    ):
+        analytical_react = MagicMock()
+        analytical_react.invoke.return_value = _make_ai_message_no_tool_call()
+        analytical_base = MagicMock()
+        analytical_base.bind_tools.return_value = analytical_react
+        mock_analytical_llm.return_value = analytical_base
+
+        communication_structured = MagicMock()
+        communication_structured.invoke.return_value = CommunicationOutput(
+            final_response="Respuesta por streaming.", draft_notifications=[],
+        )
+        communication_base = MagicMock()
+        communication_base.with_structured_output.return_value = communication_structured
+        mock_communication_llm.return_value = communication_base
+
+        events = list(stream_query("¿Qué aeropuertos tienen más retrasos?"))
+
+        nodes = [node for kind, node, _ in events if kind == "update"]
+        assert nodes == [
+            "supervisor", "analytical_agent", "supervisor", "communication_agent", "supervisor",
+        ]
+        assert events[0][2]["next_agent"] == "analytical_agent"
+        assert "analytics_result" in events[1][2]
+
+        kind, _, final_state = events[-1]
+        assert kind == "final"
+        assert final_state["final_response"] == "Respuesta por streaming."
+        assert final_state["analytics_result"] is not None

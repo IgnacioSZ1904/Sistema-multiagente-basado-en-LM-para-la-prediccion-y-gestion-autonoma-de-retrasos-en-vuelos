@@ -22,11 +22,14 @@ from sgida.config.settings import PROJECT_ROOT, Settings, _path
 _PRINT_PATHS = (
     "import json; from sgida.config.settings import Settings as S; "
     "print(json.dumps({k: getattr(S, k) for k in "
-    "['DATA_DIR', 'PARQUET_PATH', 'DB_PATH', 'DELAY_MODEL_PATH', 'NOTIFICATIONS_LOG_DIR']}))"
+    "['DATA_DIR', 'PARQUET_PATH', 'DB_PATH', 'DELAY_MODEL_PATH', 'NOTIFICATIONS_LOG_DIR', "
+    "'APP_DB_PATH']}))"
 )
 
 
-_PATH_VARS = ("DATA_DIR", "PARQUET_PATH", "DB_PATH", "DELAY_MODEL_PATH", "NOTIFICATIONS_LOG_DIR")
+_PATH_VARS = (
+    "DATA_DIR", "PARQUET_PATH", "DB_PATH", "DELAY_MODEL_PATH", "NOTIFICATIONS_LOG_DIR", "APP_DB_PATH",
+)
 
 
 def _paths_in_subprocess(cwd: Path, **env: str) -> dict[str, str]:

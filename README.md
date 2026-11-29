@@ -80,7 +80,19 @@ Revisa `.env` y ajusta lo que necesites (modelo de Ollama, umbral de disrupción
 uv run uvicorn sgida.api.app:app --reload
 ```
 
-La API queda disponible en `http://127.0.0.1:8000` (documentación interactiva en `http://127.0.0.1:8000/docs`). Endpoints principales, todos bajo `/api`: `/health`, `/query`, `/dashboard`, `/notifications/send`.
+La API queda disponible en `http://127.0.0.1:8000` (documentación interactiva en `http://127.0.0.1:8000/docs`). Endpoints principales, todos bajo `/api`:
+
+| Endpoint | Para qué |
+|---|---|
+| `GET /health` | Estado del backend |
+| `POST /query` | Ejecuta una consulta y devuelve el resultado al terminar |
+| `POST /query/stream` | Igual, pero emite el progreso con Server-Sent Events (`start`, `agent_start`, `agent_end`, `final`, `error`, `ping`) |
+| `GET /conversations`, `GET /conversations/{id}` | Historial de conversaciones |
+| `POST /drafts/{id}/send` | Envía (simulado) un borrador de notificación y lo marca como enviado |
+| `GET /dashboard` | Métricas y actividad para el panel de estado |
+| `POST /notifications/send` | Envía (simulada) una notificación cualquiera |
+
+Las conversaciones se guardan en `data/sgida.db` (SQLite, se crea solo; ruta configurable con `APP_DB_PATH`). Si el navegador se cierra a mitad de una consulta, el backend la termina y la guarda.
 
 ### 4. Levantar el frontend
 

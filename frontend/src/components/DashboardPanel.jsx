@@ -72,9 +72,9 @@ export function DashboardPanel() {
 
       <div className="card">
         <h2>Actividad reciente</h2>
-        <small>Historial en memoria de esta sesión del backend (se reinicia al reiniciar el servidor).</small>
+        <small>Consultas terminadas, guardadas en el historial del backend.</small>
         {recentActivity.length === 0 ? (
-          <p>Todavía no se ha procesado ninguna consulta en esta sesión.</p>
+          <p>Todavía no se ha procesado ninguna consulta.</p>
         ) : (
           <ul className="activity-list">
             {recentActivity.map((entry, index) => (

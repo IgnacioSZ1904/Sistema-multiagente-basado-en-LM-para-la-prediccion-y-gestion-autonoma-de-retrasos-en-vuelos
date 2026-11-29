@@ -13,6 +13,7 @@ Incluye, entre otras:
     resultado en cualquier máquina (tu PC o CI) y no necesitan el
     dataset completo. La muestra se regenera con
     `scripts/make_test_db.py`.
+  - `_app_database`: base SQLite de conversaciones vacía por test (B6).
   - `_ollama_available_by_default`: simula que Ollama está encendido
     para que los agentes no entren en modo degradado por depender de
     un servicio externo. Los tests `requires_ollama` usan el real.
@@ -68,6 +69,19 @@ def _test_database(tmp_path_factory):
     yield db_path
     db.close_all()
     Settings.DB_PATH = original
+
+
+@pytest.fixture(autouse=True)
+def _app_database(tmp_path, monkeypatch):
+    """
+    Base SQLite de conversaciones nueva y vacía para cada test (evolutivo
+    B6-streaming-historial), para no escribir nunca en `data/sgida.db` ni
+    depender del orden de los tests. `conversation_store` lee
+    `Settings.APP_DB_PATH` en cada operación.
+    """
+    path = tmp_path / "sgida.db"
+    monkeypatch.setattr(Settings, "APP_DB_PATH", str(path))
+    return path
 
 
 @pytest.fixture(scope="session")
@@ -261,3 +275,49 @@ def state_with_final_response(state_with_exploratory_result):
     state["final_response"] = "Los aeropuertos con más retrasos son..."
     state["iteration"] = 2
     return state
+
+# ---------------------------------------------------------------------------
+# Grafo simulado para la API (evolutivo B6-streaming-historial)
+# ---------------------------------------------------------------------------
+
+class FakeStreamQuery:
+    """
+    Sustituto de `stream_query()` que produce la misma secuencia de
+    eventos que el grafo real (supervisor → agente → supervisor → ... →
+    final) sin LLM ni base de datos. Se configura cambiando sus
+    atributos antes de lanzar la consulta.
+    """
+
+    def __init__(self) -> None:
+        self.state: dict = {
+            "final_response": "Respuesta de prueba.",
+            "next_agent": "END",
+            "iteration": 3,
+            "analytics_result": None,
+            "delay_prediction": None,
+            "disruption_proposal": None,
+            "draft_notifications": [],
+            "optimization_criterion": "min_passengers",
+            "flight_context": None,
+            "error": None,
+        }
+        self.agents = ["analytical_agent", "communication_agent"]
+        self.raise_after: str | None = None  # agente tras el que se lanza una excepción
+        self.calls: list[tuple] = []
+
+    def __call__(self, query, optimization_criterion=None):
+        self.calls.append((query, optimization_criterion))
+        for iteration, agent in enumerate(self.agents, start=1):
+            yield "update", "supervisor", {"next_agent": agent, "iteration": iteration}
+            yield "update", agent, dict(self.state)
+            if agent == self.raise_after:
+                raise RuntimeError("fallo simulado")
+        yield "update", "supervisor", {"next_agent": "END", "iteration": len(self.agents) + 1}
+        yield "final", "", dict(self.state)
+
+
+@pytest.fixture
+def fake_stream_query(monkeypatch) -> FakeStreamQuery:
+    fake = FakeStreamQuery()
+    monkeypatch.setattr("sgida.api.services.query_service.stream_query", fake)
+    return fake

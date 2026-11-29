@@ -93,6 +93,10 @@ class Settings:
     NOTIFICATIONS_LOG_DIR: str = _path(
         "NOTIFICATIONS_LOG_DIR", Path(DATA_DIR) / "notifications_log"
     )
+    # Estado de la aplicación: conversaciones, mensajes y borradores
+    # (evolutivo B6-streaming-historial). SQLite, no DuckDB: muchas
+    # escrituras pequeñas desde varios hilos.
+    APP_DB_PATH: str = _path("APP_DB_PATH", Path(DATA_DIR) / "sgida.db")
 
     # --- Modelo predictivo de retrasos (evolutivo prediccion-ml-real) ----
     # Artefacto entrenado por src/sgida/pipeline/train.py. Si el fichero no

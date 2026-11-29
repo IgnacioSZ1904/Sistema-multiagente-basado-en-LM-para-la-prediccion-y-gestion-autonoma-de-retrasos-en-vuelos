@@ -4,6 +4,7 @@
 venv/
 .python-version
 data/*.duckdb
+data/sgida.db*
 data/models/*
 data/notifications_log/
 
@@ -28,4 +29,4 @@ frontend/node_modules/*
 
 CLAUDE.md
 
-docs/memoria/*
+docs/memoria/*

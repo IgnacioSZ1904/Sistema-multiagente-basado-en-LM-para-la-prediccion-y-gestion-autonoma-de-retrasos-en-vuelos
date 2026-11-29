@@ -3,96 +3,83 @@ tests/unit/test_history_service.py
 ==================================
 Tests de src/sgida/api/services/history_service.py.
 
-El historial es un módulo con estado global en memoria (por diseño:
-ver 02_planificacion.md de refactor-agente-comunicacion), así que cada
-test limpia la lista interna antes de ejecutarse para no depender del
-orden de ejecución de otros tests.
+Desde el evolutivo B6-streaming-historial el panel lee de SQLite
+(`conversation_store`); cada test parte de una base vacía (fixture
+`_app_database` de conftest).
 """
 
 from __future__ import annotations
 
-import pytest
-
+from sgida.api.services import conversation_store as store
 from sgida.api.services import history_service
 
 
-@pytest.fixture(autouse=True)
-def _reset_history():
-    history_service._history.clear()
-    yield
-    history_service._history.clear()
+def _record(query: str, criterion: str = "min_passengers", **result):
+    """Simula una consulta terminada, como la deja `QueryService`."""
+    conversation_id = store.create_conversation(query)
+    message_id = store.create_assistant_message(conversation_id, query, criterion)
+    store.finish_message(message_id, {"final_response": "ok", "error": None, **result})
+    return message_id
 
 
-class TestRecordActivity:
-    def test_record_activity_appends_entry(self):
-        history_service.record_activity("consulta 1", "min_passengers", {})
-        assert len(history_service.get_recent_activity()) == 1
+class TestGetRecentActivity:
+    def test_returns_most_recent_first(self):
+        _record("primera")
+        _record("segunda")
 
-    def test_record_activity_caps_at_max_history(self):
-        for i in range(60):
-            history_service.record_activity(f"consulta {i}", "min_passengers", {})
-        assert len(history_service._history) == history_service._MAX_HISTORY
+        recent = history_service.get_recent_activity()
+        assert [entry["query"] for entry in recent] == ["segunda", "primera"]
 
-    def test_record_activity_stores_relevant_state_fields(self):
-        state = {
-            "flight_context": {"airline": "AA"},
-            "delay_prediction": {"is_disruption": True},
-            "disruption_proposal": {"severity": "high"},
-            "error": None,
-        }
-        history_service.record_activity("consulta", "min_cost", state)
+    def test_respects_limit(self):
+        for i in range(5):
+            _record(f"consulta {i}")
+        assert len(history_service.get_recent_activity(limit=3)) == 3
+
+    def test_entry_has_relevant_state_fields(self):
+        _record(
+            "consulta", "min_cost",
+            flight_context={"airline": "AA"},
+            delay_prediction={"is_disruption": True},
+            disruption_proposal={"severity": "high"},
+        )
 
         entry = history_service.get_recent_activity()[0]
         assert entry["flight_context"] == {"airline": "AA"}
         assert entry["delay_prediction"] == {"is_disruption": True}
         assert entry["disruption_proposal"] == {"severity": "high"}
         assert entry["optimization_criterion"] == "min_cost"
+        assert entry["timestamp"]
 
+    def test_ignores_running_and_includes_errors(self):
+        conversation_id = store.create_conversation("q")
+        store.create_assistant_message(conversation_id, "en curso", None)
+        failed = store.create_assistant_message(conversation_id, "fallida", None)
+        store.fail_message(failed, "falló")
 
-class TestGetRecentActivity:
-    def test_returns_most_recent_first(self):
-        history_service.record_activity("primera", "min_passengers", {})
-        history_service.record_activity("segunda", "min_passengers", {})
-
-        recent = history_service.get_recent_activity()
-        assert recent[0]["query"] == "segunda"
-        assert recent[1]["query"] == "primera"
-
-    def test_respects_limit(self):
-        for i in range(10):
-            history_service.record_activity(f"consulta {i}", "min_passengers", {})
-
-        assert len(history_service.get_recent_activity(limit=3)) == 3
+        [entry] = history_service.get_recent_activity()
+        assert (entry["query"], entry["error"]) == ("fallida", "falló")
 
 
 class TestGetMetrics:
-    def test_empty_history_has_zeroed_metrics(self):
-        metrics = history_service.get_metrics()
-        assert metrics == {
-            "total_queries": 0,
-            "total_disruptions": 0,
-            "severity_distribution": {},
+    def test_empty_history(self):
+        assert history_service.get_metrics() == {
+            "total_queries": 0, "total_disruptions": 0, "severity_distribution": {},
         }
 
-    def test_counts_total_queries_and_disruptions(self):
-        history_service.record_activity("sin disrupcion", "min_passengers", {
-            "delay_prediction": {"is_disruption": False},
-        })
-        history_service.record_activity("con disrupcion", "min_passengers", {
-            "delay_prediction": {"is_disruption": True},
-            "disruption_proposal": {"severity": "critical"},
-        })
+    def test_counts_queries_disruptions_and_severities(self):
+        _record("a", delay_prediction={"is_disruption": True}, disruption_proposal={"severity": "high"})
+        _record("b", delay_prediction={"is_disruption": True}, disruption_proposal={"severity": "high"})
+        _record("c", delay_prediction={"is_disruption": False})
+        _record("d", disruption_proposal={"actions": []})  # sin severidad
 
-        metrics = history_service.get_metrics()
-        assert metrics["total_queries"] == 2
-        assert metrics["total_disruptions"] == 1
-        assert metrics["severity_distribution"] == {"critical": 1}
+        assert history_service.get_metrics() == {
+            "total_queries": 4,
+            "total_disruptions": 2,
+            "severity_distribution": {"high": 2, "unknown": 1},
+        }
 
-    def test_severity_distribution_counts_multiple_entries(self):
-        for severity in ["high", "high", "low"]:
-            history_service.record_activity("consulta", "min_passengers", {
-                "disruption_proposal": {"severity": severity},
-            })
-
-        metrics = history_service.get_metrics()
-        assert metrics["severity_distribution"] == {"high": 2, "low": 1}
+    def test_survives_a_new_process(self, _app_database):
+        """Lo que antes se perdía al reiniciar: ahora está en el fichero."""
+        _record("a")
+        store._initialized.clear()  # como si el proceso empezara de cero
+        assert history_service.get_metrics()["total_queries"] == 1
