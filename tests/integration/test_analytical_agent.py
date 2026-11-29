@@ -1,6 +1,6 @@
 """
 tests/integration/test_analytical_agent.py
-==============================================
+==========================================
 Tests de integración del agente analítico CON EL LLM MOCKEADO.
 
 No requieren Ollama corriendo. Se mockea get_llm() para simular
@@ -13,7 +13,7 @@ predicción, también de forma unitaria.
 Desde el evolutivo `prediccion-ml-real`, `delay_prediction` se calcula
 con dos caminos posibles: el modelo entrenado
 (`_derive_delay_prediction_ml`, usando el artefacto de
-`data/train_delay_model.py`) o, si no está disponible, el heurístico
+`src/sgida/pipeline/train.py`) o, si no está disponible, el heurístico
 SQL anterior (`_derive_delay_prediction_heuristic`). El dispatcher
 (`_derive_delay_prediction`) decide cuál usar. Ambos caminos se testean
 por separado, con el modelo mockeado (no se depende de que el artefacto
@@ -36,8 +36,8 @@ import pandas as pd
 import pytest
 from langchain_core.messages import AIMessage
 
-from agents import analytical_agent as analytical_agent_module
-from agents.analytical_agent import (
+from sgida.agents import analytical_agent as analytical_agent_module
+from sgida.agents.analytical_agent import (
     _build_model_features,
     _derive_delay_prediction,
     _derive_delay_prediction_heuristic,
@@ -46,9 +46,9 @@ from agents.analytical_agent import (
     _load_delay_model,
     analytical_agent,
 )
-from config.settings import Settings
-from data.train_delay_model import FEATURE_COLUMNS, fit_encoders
-from graph.state import AnalyticsResult, SGIDAState
+from sgida.config.settings import Settings
+from sgida.pipeline.train import FEATURE_COLUMNS, fit_encoders
+from sgida.graph.state import AnalyticsResult, SGIDAState
 
 
 def _copy_state(state: dict) -> SGIDAState:
@@ -91,7 +91,7 @@ def _make_ai_message_no_tool_call(content: str = ""):
 class TestAnalyticalAgentExploratoryMode:
     """Integración: consulta exploratoria de extremo a extremo, LLM mockeado."""
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_multiple_tools_requested_in_one_turn_are_all_assembled(self, mock_get_llm, state_fresh):
         react_llm = MagicMock()
         react_llm.invoke.side_effect = [
@@ -119,7 +119,7 @@ class TestAnalyticalAgentExploratoryMode:
         # Solo un turno para pedir ambas tools + un turno para confirmar que no hace falta más.
         assert react_llm.invoke.call_count == 2
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_exploratory_query_does_not_fill_delay_prediction(self, mock_get_llm, state_fresh):
         react_llm = MagicMock()
         react_llm.invoke.return_value = _make_ai_message_no_tool_call()
@@ -132,7 +132,7 @@ class TestAnalyticalAgentExploratoryMode:
 
         assert "delay_prediction" not in result
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_no_second_llm_call_is_made_for_synthesis(self, mock_get_llm, state_fresh):
         # Diseño clave de este evolutivo: el ensamblaje es determinista,
         # no debe existir ninguna llamada a with_structured_output().
@@ -150,7 +150,7 @@ class TestAnalyticalAgentExploratoryMode:
 
         assert base_llm.with_structured_output.call_count == 0
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_messages_trace_is_built_deterministically_not_by_llm(self, mock_get_llm, state_fresh):
         react_llm = MagicMock()
         react_llm.invoke.side_effect = [
@@ -172,7 +172,7 @@ class TestAnalyticalAgentExploratoryMode:
 class TestAnalyticalAgentFlightSpecificMode:
     """Integración: consulta sobre un vuelo concreto, LLM mockeado."""
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_flight_context_query_invokes_historical_stats_tool(
         self, mock_get_llm, state_fresh, sample_flight_context
     ):
@@ -206,7 +206,7 @@ class TestAnalyticalAgentFlightSpecificMode:
             "carrier", "weather", "nas", "security", "late_aircraft", "unknown",
         }
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_flight_context_is_derived_without_being_pre_supplied(self, mock_get_llm, state_fresh):
         # Caso real de producción (ver revision-supervisor): nadie
         # rellena `flight_context` de antemano — el operador solo
@@ -238,7 +238,7 @@ class TestAnalyticalAgentFlightSpecificMode:
             "destination": "Denver, CO", "month": 3, "scheduled_dep": 1400,
         }
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_cascade_risk_context_is_invoked_deterministically_even_if_llm_did_not_request_it(
         self, mock_get_llm, state_fresh, sample_flight_context
     ):
@@ -270,7 +270,7 @@ class TestAnalyticalAgentFlightSpecificMode:
         assert "cascade_risk_context" in result["analytics_result"]
         assert "get_cascade_risk_context" in result["analytics_result"]["tools_used"]
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_cascade_risk_context_not_forced_without_flight_context(self, mock_get_llm, state_fresh):
         react_llm = MagicMock()
         react_llm.invoke.return_value = _make_ai_message_no_tool_call()
@@ -480,7 +480,7 @@ def _make_fake_artifact(
 ) -> dict:
     """
     Artefacto de prueba con la misma forma que produce
-    data/train_delay_model.py, pero con regresor/clasificador falsos
+    src/sgida/pipeline/train.py, pero con regresor/clasificador falsos
     para controlar exactamente la predicción y la dispersión entre
     árboles en cada test. Los encoders SÍ son reales (entrenados sobre
     un DataFrame mínimo con `fit_encoders`), para probar el encoding de
@@ -521,7 +521,7 @@ class TestBuildModelFeatures:
         assert features.shape == (1, len(FEATURE_COLUMNS))
         assert features[0][FEATURE_COLUMNS.index("distance")] == 920.0
 
-    @patch("agents.analytical_agent._lookup_route_distance", return_value=750.0)
+    @patch("sgida.agents.analytical_agent._lookup_route_distance", return_value=750.0)
     def test_looks_up_distance_when_not_in_flight_context(self, mock_lookup):
         artifact = _make_fake_artifact()
         features = _build_model_features(_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, artifact)
@@ -529,7 +529,7 @@ class TestBuildModelFeatures:
         mock_lookup.assert_called_once_with("Chicago, IL", "Denver, CO")
         assert features[0][FEATURE_COLUMNS.index("distance")] == 750.0
 
-    @patch("agents.analytical_agent._lookup_route_distance", return_value=None)
+    @patch("sgida.agents.analytical_agent._lookup_route_distance", return_value=None)
     def test_returns_none_when_distance_cannot_be_determined(self, mock_lookup):
         artifact = _make_fake_artifact()
         assert _build_model_features(_SAMPLE_FLIGHT_CONTEXT_FOR_MODEL, artifact) is None
@@ -608,7 +608,7 @@ class TestLoadDelayModel:
         joblib.dump({"trained_at": "2026-01-01", "marker": "test-artifact"}, artifact_path)
 
         with patch.object(Settings, "DELAY_MODEL_PATH", str(artifact_path)):
-            with patch("agents.analytical_agent.joblib.load", wraps=joblib.load) as spy_load:
+            with patch("sgida.agents.analytical_agent.joblib.load", wraps=joblib.load) as spy_load:
                 first = _load_delay_model()
                 second = _load_delay_model()
 
@@ -635,7 +635,7 @@ class TestDeriveDelayPredictionDispatcher:
     def test_returns_none_without_flight_historical_stats(self):
         assert _derive_delay_prediction(AnalyticsResult(), _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL) is None
 
-    @patch("agents.analytical_agent._load_delay_model")
+    @patch("sgida.agents.analytical_agent._load_delay_model")
     def test_does_not_attempt_ml_without_flight_context(self, mock_load_model):
         analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
         prediction = _derive_delay_prediction(analytics_result, None)
@@ -643,15 +643,15 @@ class TestDeriveDelayPredictionDispatcher:
         mock_load_model.assert_not_called()
         assert prediction == _derive_delay_prediction_heuristic(analytics_result)
 
-    @patch("agents.analytical_agent._load_delay_model", return_value=None)
+    @patch("sgida.agents.analytical_agent._load_delay_model", return_value=None)
     def test_falls_back_to_heuristic_when_model_not_available(self, mock_load_model):
         analytics_result = AnalyticsResult(flight_historical_stats=self._STATS_WITH_DATA)
         prediction = _derive_delay_prediction(analytics_result, _SAMPLE_FLIGHT_CONTEXT_FOR_MODEL)
 
         assert prediction == _derive_delay_prediction_heuristic(analytics_result)
 
-    @patch("agents.analytical_agent._derive_delay_prediction_ml")
-    @patch("agents.analytical_agent._load_delay_model")
+    @patch("sgida.agents.analytical_agent._derive_delay_prediction_ml")
+    @patch("sgida.agents.analytical_agent._load_delay_model")
     def test_uses_ml_prediction_when_available(self, mock_load_model, mock_derive_ml):
         mock_load_model.return_value = {"fake": "artifact"}
         ml_prediction = {
@@ -665,8 +665,8 @@ class TestDeriveDelayPredictionDispatcher:
 
         assert prediction == ml_prediction
 
-    @patch("agents.analytical_agent._derive_delay_prediction_ml", return_value=None)
-    @patch("agents.analytical_agent._load_delay_model")
+    @patch("sgida.agents.analytical_agent._derive_delay_prediction_ml", return_value=None)
+    @patch("sgida.agents.analytical_agent._load_delay_model")
     def test_falls_back_to_heuristic_when_ml_returns_none(self, mock_load_model, mock_derive_ml):
         # El modelo está cargado, pero no pudo inferir (p.ej. features
         # incompletas) — no debe dejar al sistema sin predicción.
@@ -682,7 +682,7 @@ class TestDeriveDelayPredictionDispatcher:
 class TestAnalyticalAgentReactLoopBehavior:
     """Integración: comportamiento del bucle ReAct ante distintos escenarios del LLM."""
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_stops_loop_when_llm_requests_no_tool_calls(self, mock_get_llm, state_fresh):
         react_llm = MagicMock()
         react_llm.invoke.return_value = _make_ai_message_no_tool_call()
@@ -696,7 +696,7 @@ class TestAnalyticalAgentReactLoopBehavior:
         # El bucle debe parar tras la primera invocación, sin más llamadas.
         assert react_llm.invoke.call_count == 1
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_respects_max_react_turns_limit(self, mock_get_llm, state_fresh):
         # El LLM "insiste" en pedir tools indefinidamente; el bucle debe
         # detenerse tras _MAX_REACT_TURNS turnos (3), no continuar para siempre.
@@ -714,7 +714,7 @@ class TestAnalyticalAgentReactLoopBehavior:
         assert react_llm.invoke.call_count == 3  # _MAX_REACT_TURNS
         assert "error" not in result  # debe ensamblar igualmente, no fallar
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_unknown_tool_name_does_not_crash_the_agent(self, mock_get_llm, state_fresh):
         react_llm = MagicMock()
         react_llm.invoke.side_effect = [
@@ -737,11 +737,11 @@ class TestAnalyticalAgentReactLoopBehavior:
 class TestAnalyticalAgentDegradedMode:
     """Modo degradado: Ollama no disponible."""
 
-    @patch("agents.analytical_agent.Settings.ollama_available", return_value=False)
+    @patch("sgida.agents.analytical_agent.Settings.ollama_available", return_value=False)
     def test_degraded_mode_returns_typed_empty_result_without_calling_llm(
         self, mock_ollama_available, state_fresh
     ):
-        with patch("agents.analytical_agent.get_tool_llm") as mock_get_llm:
+        with patch("sgida.agents.analytical_agent.get_tool_llm") as mock_get_llm:
             result = analytical_agent(_copy_state(state_fresh))
 
             mock_get_llm.assert_not_called()
@@ -753,7 +753,7 @@ class TestAnalyticalAgentDegradedMode:
 class TestAnalyticalAgentErrorHandling:
     """Integración: el agente debe degradar a state['error'], no lanzar excepción."""
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_llm_exception_is_captured_as_state_error(self, mock_get_llm, state_fresh):
         mock_get_llm.side_effect = RuntimeError("Ollama no responde")
 
@@ -762,7 +762,7 @@ class TestAnalyticalAgentErrorHandling:
         assert "error" in result
         assert "analytical_agent" in result["error"]
 
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_malformed_tool_json_is_skipped_without_crashing(self, mock_get_llm, state_fresh):
         # Simula una tool que devuelve texto no-JSON (p.ej. un error de
         # ejecución capturado como string): el ensamblaje determinista
@@ -780,7 +780,7 @@ class TestAnalyticalAgentErrorHandling:
         base_llm.bind_tools.return_value = react_llm
         mock_get_llm.return_value = base_llm
 
-        with patch.dict("agents.analytical_agent._TOOLS_BY_NAME", {"get_top_delay_airports": broken_tool}):
+        with patch.dict("sgida.agents.analytical_agent._TOOLS_BY_NAME", {"get_top_delay_airports": broken_tool}):
             result = analytical_agent(_copy_state(state_fresh))
 
         assert "error" not in result

@@ -12,8 +12,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.api.app import app
-from config.settings import Settings, _parse_csv
+from sgida.api.app import app
+from sgida.config.settings import Settings, _parse_csv
 
 ALLOWED = "http://localhost:5173"
 FOREIGN = "https://evil.example"

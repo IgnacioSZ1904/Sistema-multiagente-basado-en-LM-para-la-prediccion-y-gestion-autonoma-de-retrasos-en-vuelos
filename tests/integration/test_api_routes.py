@@ -1,9 +1,9 @@
 """
 tests/integration/test_api_routes.py
-=======================================
+====================================
 Smoke tests de las rutas de la API con FastAPI TestClient.
 
-Se mockea `backend.app.services.query_service.run_query` para no
+Se mockea `sgida.api.services.query_service.run_query` para no
 depender del grafo real ni de Ollama — esta suite valida el WIRING de
 la API (schemas, rutas, history_service), no la lógica de los agentes
 (ya cubierta por sus propios tests de integración).
@@ -16,8 +16,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.api.app import app
-from backend.app.services import history_service, routes_service
+from sgida.api.app import app
+from sgida.api.services import history_service, routes_service
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +57,7 @@ class TestHealthRoute:
 
 
 class TestQueryRoute:
-    @patch("backend.app.services.query_service.run_query")
+    @patch("sgida.api.services.query_service.run_query")
     def test_query_returns_final_response_and_draft_notifications(self, mock_run_query, client):
         mock_run_query.return_value = _fake_state(
             draft_notifications=[
@@ -73,7 +73,7 @@ class TestQueryRoute:
         assert data["final_response"] == "Respuesta de prueba."
         assert data["draft_notifications"][0]["recipient_type"] == "operator"
 
-    @patch("backend.app.services.query_service.run_query")
+    @patch("sgida.api.services.query_service.run_query")
     def test_query_passes_optimization_criterion_through(self, mock_run_query, client):
         mock_run_query.return_value = _fake_state()
 
@@ -84,7 +84,7 @@ class TestQueryRoute:
         args, _ = mock_run_query.call_args
         assert args[1] == "min_cost"
 
-    @patch("backend.app.services.query_service.run_query")
+    @patch("sgida.api.services.query_service.run_query")
     def test_query_records_activity_in_history(self, mock_run_query, client):
         mock_run_query.return_value = _fake_state()
 
@@ -123,7 +123,7 @@ class TestRoutesRoute:
 
 class TestNotificationsRoute:
     def test_send_notification_returns_sent_status(self, client, tmp_path, monkeypatch):
-        import tools.communication_tools as comm_tools
+        import sgida.tools.communication_tools as comm_tools
 
         temp_log_dir = tmp_path / "notifications_log"
         monkeypatch.setattr(comm_tools, "_LOG_DIR", temp_log_dir)

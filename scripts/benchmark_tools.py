@@ -8,21 +8,17 @@ Ejecuta cada llamada N veces y muestra la mediana en milisegundos.
 La primera ejecución de cada tool se descarta (calentamiento) para no
 medir solo cachés frías.
 
-    venv\\Scripts\\python scripts/benchmark_tools.py
+    uv run python scripts/benchmark_tools.py
 """
 
 from __future__ import annotations
 
 import statistics
-import sys
 import time
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from agents.analytical_agent import _lookup_route_distance  # noqa: E402
-from backend.app.services import routes_service  # noqa: E402
-from tools.analytical_tools import (  # noqa: E402
+from sgida.agents.analytical_agent import _lookup_route_distance
+from sgida.api.services import routes_service
+from sgida.tools.analytical_tools import (
     get_cascade_risk_context,
     get_delay_by_hour,
     get_delay_by_month,
@@ -32,7 +28,7 @@ from tools.analytical_tools import (  # noqa: E402
     get_top_delay_airports,
     get_top_delay_routes,
 )
-from tools.disruption_tools import (  # noqa: E402
+from sgida.tools.disruption_tools import (
     estimate_affected_passengers,
     find_alternative_flights,
     get_airport_ground_activity,

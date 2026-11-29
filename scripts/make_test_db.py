@@ -6,7 +6,7 @@ dataset que usa la suite de tests (evolutivo B3-ci-github-actions).
 
 Se ejecuta una vez, en una máquina que tenga `data/Flight_Delay.parquet`:
 
-    venv\\Scripts\\python scripts/make_test_db.py
+    uv run python scripts/make_test_db.py
 
 La muestra contiene:
   1. Los vuelos con origen Chicago, IL en marzo de 2019 entre las 12:00
@@ -26,8 +26,10 @@ from pathlib import Path
 
 import duckdb
 
+from sgida.config.settings import Settings
+
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "data" / "Flight_Delay.parquet"
+SOURCE = Path(Settings.PARQUET_PATH)
 TARGET = ROOT / "tests" / "fixtures" / "flights_sample.parquet"
 
 COLUMNS = [

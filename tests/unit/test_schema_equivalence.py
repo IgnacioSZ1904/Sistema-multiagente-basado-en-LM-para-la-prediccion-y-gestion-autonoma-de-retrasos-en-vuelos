@@ -7,7 +7,7 @@ Garantías del evolutivo B4-datos-vista-agregados:
    que la consulta original sobre `flights` (la de antes de B4), sobre la
    muestra de `tests/fixtures`. Si alguien cambia un agregado y altera
    un valor (redondeo, nulos, umbral), este test falla.
-2. `config/db.py`: conexión compartida, un cursor por consulta (uso
+2. `src/sgida/config/db.py`: conexión compartida, un cursor por consulta (uso
    seguro desde varios hilos) y aviso si la BD no corresponde al umbral
    configurado o es anterior a B4.
 
@@ -24,11 +24,11 @@ from concurrent.futures import ThreadPoolExecutor
 import duckdb
 import pytest
 
-from agents.analytical_agent import _lookup_route_distance
-from backend.app.services import routes_service
-from config import db
-from config.settings import Settings
-from tools.analytical_tools import (
+from sgida.agents.analytical_agent import _lookup_route_distance
+from sgida.api.services import routes_service
+from sgida.config import db
+from sgida.config.settings import Settings
+from sgida.tools.analytical_tools import (
     get_delay_by_hour,
     get_delay_by_month,
     get_delay_causes_breakdown,
@@ -41,7 +41,7 @@ pytestmark = pytest.mark.requires_db
 
 ALL = 10_000  # límite mayor que cualquier número de grupos de la muestra
 
-# Consultas tal y como estaban antes de B4 (tools/analytical_tools.py).
+# Consultas tal y como estaban antes de B4 (src/sgida/tools/analytical_tools.py).
 ORIGINAL = {
     "airports": """
         SELECT OriginCityName AS origin,
@@ -177,7 +177,7 @@ class TestAggregatesMatchOriginalQueries:
 
 
 # ---------------------------------------------------------------------------
-# 2. config/db.py
+# 2. src/sgida/config/db.py
 # ---------------------------------------------------------------------------
 
 class TestDbModule:
@@ -206,7 +206,7 @@ class TestDbModule:
             con.execute("CREATE TABLE schema_meta (key VARCHAR, value VARCHAR)")
             con.execute("INSERT INTO schema_meta VALUES ('delay_threshold_minutes', '30')")
         monkeypatch.setattr(Settings, "DELAY_THRESHOLD_MINUTES", 15)
-        with caplog.at_level(logging.WARNING, logger="config.db"):
+        with caplog.at_level(logging.WARNING, logger="sgida.config.db"):
             db.get_connection(str(path))
         assert "umbral de 30 min" in caplog.text
 
@@ -214,12 +214,12 @@ class TestDbModule:
         path = tmp_path / "old.duckdb"
         with duckdb.connect(str(path)) as con:
             con.execute("CREATE TABLE flights (x INTEGER)")
-        with caplog.at_level(logging.WARNING, logger="config.db"):
+        with caplog.at_level(logging.WARNING, logger="sgida.config.db"):
             db.get_connection(str(path))
         assert "schema_meta" in caplog.text
 
     def test_no_warning_for_matching_schema(self, caplog):
         db.close_all()
-        with caplog.at_level(logging.WARNING, logger="config.db"):
+        with caplog.at_level(logging.WARNING, logger="sgida.config.db"):
             db.get_connection()
         assert caplog.text == ""

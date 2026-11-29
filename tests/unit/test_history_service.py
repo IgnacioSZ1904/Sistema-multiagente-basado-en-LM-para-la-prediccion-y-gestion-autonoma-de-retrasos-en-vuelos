@@ -1,7 +1,7 @@
 """
 tests/unit/test_history_service.py
-=====================================
-Tests de backend/app/services/history_service.py.
+==================================
+Tests de src/sgida/api/services/history_service.py.
 
 El historial es un módulo con estado global en memoria (por diseño:
 ver 02_planificacion.md de refactor-agente-comunicacion), así que cada
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.app.services import history_service
+from sgida.api.services import history_service
 
 
 @pytest.fixture(autouse=True)

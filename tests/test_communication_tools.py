@@ -1,7 +1,7 @@
 """
 tests/unit/test_communication_tools.py
-=========================================
-Tests de funcionalidades básicas de tools/communication_tools.py.
+======================================
+Tests de funcionalidades básicas de src/sgida/tools/communication_tools.py.
 
 No dependen de analytical_db.duckdb (estas herramientas usan su propio
 log JSONL en data/notifications_log/), así que se ejecutan siempre.
@@ -15,7 +15,7 @@ import json
 
 import pytest
 
-from tools.communication_tools import (
+from sgida.tools.communication_tools import (
     COMMUNICATION_TOOLS,
     get_notification_history,
     send_passenger_notification,
@@ -25,7 +25,7 @@ from tools.communication_tools import (
 @pytest.fixture(autouse=True)
 def _isolated_log_file(tmp_path, monkeypatch):
     """Redirige el log de notificaciones a un fichero temporal por test."""
-    import tools.communication_tools as mod
+    import sgida.tools.communication_tools as mod
 
     temp_log_dir = tmp_path / "notifications_log"
     temp_log_file = temp_log_dir / "notifications.jsonl"

@@ -24,14 +24,14 @@ from pathlib import Path
 
 import pytest
 
-from tools.analytical_tools import get_cascade_risk_context, get_flight_historical_stats
-from tools.disruption_tools import (
+from sgida.tools.analytical_tools import get_cascade_risk_context, get_flight_historical_stats
+from sgida.tools.disruption_tools import (
     estimate_affected_passengers,
     find_alternative_flights,
     get_airport_ground_activity,
 )
 
-TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
+TOOLS_DIR = Path(__file__).resolve().parents[2] / "src" / "sgida" / "tools"
 SQL_KEYWORDS = ("SELECT", "FROM", "WHERE")
 
 APOSTROPHE_CITY = "Martha's Vineyard, MA"

@@ -1,6 +1,6 @@
 """
 tests/conftest.py
-===================
+=================
 Fixtures compartidas por toda la suite de tests de SGIDA.
 
 Incluye, entre otras:
@@ -28,10 +28,10 @@ from unittest.mock import patch
 import duckdb
 import pytest
 
-from config import db
-from config.settings import Settings
-from data.data_ingestion import build_schema
-from graph.state import (
+from sgida.config import db
+from sgida.config.settings import Settings
+from sgida.pipeline.ingestion import build_schema
+from sgida.graph.state import (
     AnalyticsResult,
     DelayPrediction,
     DisruptionProposal,
@@ -51,7 +51,7 @@ SAMPLE_PARQUET = Path(__file__).resolve().parent / "fixtures" / "flights_sample.
 def _test_database(tmp_path_factory):
     """
     Construye una DuckDB temporal con `build_schema()` a partir de la
-    muestra y redirige `Settings.DB_PATH` a ella. `config/db.py` abre la
+    muestra y redirige `Settings.DB_PATH` a ella. `src/sgida/config/db.py` abre la
     conexión según `Settings.DB_PATH`, así que no hay que tocar las tools.
     Al terminar la suite se cierran las conexiones y se restaura la ruta.
     """

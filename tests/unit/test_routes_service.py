@@ -1,7 +1,7 @@
 """
 tests/unit/test_routes_service.py
-====================================
-Tests de backend/app/services/routes_service.py contra un fichero DuckDB
+=================================
+Tests de src/sgida/api/services/routes_service.py contra un fichero DuckDB
 temporal y pequeño (no el dataset real de 30M filas), para poder verificar
 de forma determinista deduplicación, orden alfabético y cacheo en memoria.
 
@@ -14,9 +14,9 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from backend.app.services import routes_service
-from config import db
-from config.settings import Settings
+from sgida.api.services import routes_service
+from sgida.config import db
+from sgida.config.settings import Settings
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def small_flights_db(tmp_path, monkeypatch):
             ("Denver, CO", None),  # destino nulo: la fila se descarta
         ],
     )
-    # Mismo agrupado que agg_route en data/data_ingestion.py::build_schema
+    # Mismo agrupado que agg_route en src/sgida/pipeline/ingestion.py::build_schema
     con.execute(
         "CREATE TABLE agg_route AS "
         "SELECT OriginCityName AS origin, DestCityName AS destination "

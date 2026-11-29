@@ -1,6 +1,6 @@
 """
 tests/integration/test_disruption_agent.py
-==============================================
+==========================================
 Tests de integración del agente de disrupciones.
 
 El agente ya no tiene bucle ReAct: las 3 tools de disrupción se
@@ -19,14 +19,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agents.disruption_agent import (
+from sgida.agents.disruption_agent import (
     DisruptionNarrative,
     _compute_severity,
     _estimate_operational_cost,
     _select_best_alternative,
     disruption_agent,
 )
-from graph.state import SGIDAState
+from sgida.graph.state import SGIDAState
 
 
 def _copy_state(state: dict) -> SGIDAState:
@@ -119,7 +119,7 @@ class TestEstimateOperationalCost:
 class TestDisruptionAgentHappyPath:
     """Integración: generación de una propuesta completa de extremo a extremo."""
 
-    @patch("agents.disruption_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
     def test_fills_disruption_proposal_with_expected_fields(
         self, mock_get_llm, state_with_disruption_prediction
     ):
@@ -142,7 +142,7 @@ class TestDisruptionAgentHappyPath:
         assert proposal["optimization_criterion"] == "min_passengers"
         assert proposal["source_context"]["flight_context"]["airline"] == "AA"
 
-    @patch("agents.disruption_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
     def test_each_call_generates_a_unique_proposal_id(
         self, mock_get_llm, state_with_disruption_prediction
     ):
@@ -159,7 +159,7 @@ class TestDisruptionAgentHappyPath:
 
         assert result1["disruption_proposal"]["proposal_id"] != result2["disruption_proposal"]["proposal_id"]
 
-    @patch("agents.disruption_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
     def test_uses_optimization_criterion_from_state(
         self, mock_get_llm, state_with_disruption_prediction
     ):
@@ -183,7 +183,7 @@ class TestDisruptionAgentHappyPath:
 class TestDisruptionAgentSingleLLMCall:
     """Integración: el agente ya no tiene bucle ReAct, solo una llamada LLM."""
 
-    @patch("agents.disruption_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
     def test_only_one_llm_call_is_made(self, mock_get_llm, state_with_disruption_prediction):
         structured_llm = MagicMock()
         structured_llm.invoke.return_value = DisruptionNarrative(
@@ -204,7 +204,7 @@ class TestDisruptionAgentSingleLLMCall:
 class TestDisruptionAgentJSONContext:
     """Integración: el contexto pasado al LLM va serializado como JSON explícito."""
 
-    @patch("agents.disruption_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
     def test_context_is_serialized_as_json_in_the_prompt(
         self, mock_get_llm, state_with_disruption_prediction, sample_analytics_result
     ):
@@ -230,7 +230,7 @@ class TestDisruptionAgentJSONContext:
 class TestDisruptionAgentErrorHandling:
     """Integración: degradación a state['error'] en caso de fallo, sin romper por datos faltantes."""
 
-    @patch("agents.disruption_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
     def test_llm_exception_is_captured_as_state_error(
         self, mock_get_llm, state_with_disruption_prediction
     ):
@@ -247,7 +247,7 @@ class TestDisruptionAgentErrorHandling:
         state = _copy_state(state_fresh)
         state["delay_prediction"] = sample_delay_prediction_disrupted
 
-        with patch("agents.disruption_agent.get_llm") as mock_get_llm:
+        with patch("sgida.agents.disruption_agent.get_llm") as mock_get_llm:
             structured_llm = MagicMock()
             structured_llm.invoke.return_value = DisruptionNarrative(
                 actions=["Revisar manualmente"],
@@ -266,11 +266,11 @@ class TestDisruptionAgentErrorHandling:
 class TestDisruptionAgentDegradedMode:
     """Modo degradado: Ollama no disponible."""
 
-    @patch("agents.disruption_agent.Settings.ollama_available", return_value=False)
+    @patch("sgida.agents.disruption_agent.Settings.ollama_available", return_value=False)
     def test_degraded_mode_returns_minimal_proposal_without_calling_llm(
         self, mock_ollama_available, state_with_disruption_prediction
     ):
-        with patch("agents.disruption_agent.get_llm") as mock_get_llm:
+        with patch("sgida.agents.disruption_agent.get_llm") as mock_get_llm:
             result = disruption_agent(_copy_state(state_with_disruption_prediction))
             mock_get_llm.assert_not_called()
 

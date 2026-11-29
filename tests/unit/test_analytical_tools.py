@@ -1,7 +1,7 @@
 """
 tests/unit/test_analytical_tools.py
-======================================
-Tests de funcionalidades básicas de tools/analytical_tools.py.
+===================================
+Tests de funcionalidades básicas de src/sgida/tools/analytical_tools.py.
 
 Se ejecutan contra analytical_db.duckdb REAL (no mockeada, según se ha
 decidido para este TFG). Todos los tests están marcados con
@@ -20,7 +20,7 @@ import json
 
 import pytest
 
-from tools.analytical_tools import (
+from sgida.tools.analytical_tools import (
     ANALYTICAL_TOOLS,
     get_cascade_risk_context,
     get_delay_by_hour,

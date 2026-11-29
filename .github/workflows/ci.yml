@@ -1,7 +1,7 @@
-# CI de SGIDA (evolutivo B3-ci-github-actions).
-# En cada push y pull request: instala dependencias, pasa el linter y
-# ejecuta la suite de tests con cobertura. La suite no necesita Ollama
-# ni el dataset completo (ver tests/conftest.py).
+# CI de SGIDA (evolutivos B3-ci-github-actions y B5-empaquetado-pyproject).
+# En cada push y pull request: instala el proyecto con las versiones exactas
+# de uv.lock, pasa el linter y ejecuta la suite de tests con cobertura. La
+# suite no necesita Ollama ni el dataset completo (ver tests/conftest.py).
 name: CI
 
 on:
@@ -17,16 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
-          cache: pip
+          enable-cache: true
 
+      # --locked: falla si uv.lock no corresponde a pyproject.toml
+      # (alguien cambió una dependencia y no regeneró el lock).
       - name: Instalar dependencias
-        run: pip install -r requirements.txt
+        run: uv sync --locked
 
       - name: Linter (ruff)
-        run: ruff check .
+        run: uv run ruff check .
 
       - name: Tests con cobertura
-        run: pytest --cov=agents --cov=graph --cov=tools --cov=config --cov=backend --cov-report=term
+        run: uv run pytest --cov=sgida --cov-report=term

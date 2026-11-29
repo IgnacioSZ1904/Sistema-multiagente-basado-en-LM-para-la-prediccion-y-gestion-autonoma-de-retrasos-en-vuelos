@@ -1,12 +1,12 @@
 """
 tests/integration/test_supervisor.py
-=========================================
+====================================
 Tests de integración del supervisor y del StateGraph completo.
 
 El supervisor es 100% determinista (ver `revision-supervisor`): ya no
 consulta ningún LLM, así que `TestSupervisorNodeIsolated` no mockea
 nada — llama directamente a `supervisor(state)` y comprueba `next_agent`
-según las reglas de `graph/router.py`.
+según las reglas de `src/sgida/graph/router.py`.
 
 `TestFullGraphEndToEnd` sigue mockeando `get_llm()` de los tres agentes
 especializados (analítico, disrupción, comunicación), que sí lo usan.
@@ -21,9 +21,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage
 
-from agents.communication_agent import CommunicationOutput
-from graph.state import SGIDAState, initial_state
-from graph.supervisor import build_graph, supervisor
+from sgida.agents.communication_agent import CommunicationOutput
+from sgida.graph.state import SGIDAState, initial_state
+from sgida.graph.supervisor import build_graph, supervisor
 
 
 def _copy_state(state: dict) -> SGIDAState:
@@ -84,7 +84,7 @@ class TestSupervisorNodeIsolated:
         result = supervisor(_copy_state(state_with_final_response))
         assert result["next_agent"] == "END"
 
-    @patch("config.settings.Settings.GRAPH_MAX_ITERATIONS", 2)
+    @patch("sgida.config.settings.Settings.GRAPH_MAX_ITERATIONS", 2)
     def test_respects_iteration_limit(self, state_fresh):
         state = _copy_state(state_fresh)
         state["iteration"] = 2
@@ -125,9 +125,9 @@ class TestFullGraphEndToEnd:
     tres agentes especializados mockeado (el supervisor ya no usa LLM).
     """
 
-    @patch("agents.communication_agent.get_llm")
-    @patch("agents.disruption_agent.get_llm")
-    @patch("agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_exploratory_flow_reaches_end_with_final_response(
         self, mock_analytical_llm, mock_disruption_llm, mock_communication_llm,
     ):
@@ -162,10 +162,10 @@ class TestFullGraphEndToEnd:
         assert final_state["analytics_result"] is not None
         assert final_state["disruption_proposal"] is None
 
-    @patch("agents.communication_agent.get_llm")
-    @patch("agents.disruption_agent.get_llm")
-    @patch("agents.analytical_agent.get_tool_llm")
-    @patch("agents.analytical_agent._load_delay_model", return_value=None)
+    @patch("sgida.agents.communication_agent.get_llm")
+    @patch("sgida.agents.disruption_agent.get_llm")
+    @patch("sgida.agents.analytical_agent.get_tool_llm")
+    @patch("sgida.agents.analytical_agent._load_delay_model", return_value=None)
     def test_iteration_limit_forces_early_termination_before_disruption_agent(
         self, mock_load_delay_model, mock_analytical_llm, mock_disruption_llm, mock_communication_llm,
     ):
@@ -214,9 +214,9 @@ class TestFullGraphEndToEnd:
         )
 
         with patch.dict(
-            "agents.analytical_agent._TOOLS_BY_NAME",
+            "sgida.agents.analytical_agent._TOOLS_BY_NAME",
             {"get_flight_historical_stats": fake_stats_tool},
-        ), patch("config.settings.Settings.GRAPH_MAX_ITERATIONS", 1):
+        ), patch("sgida.config.settings.Settings.GRAPH_MAX_ITERATIONS", 1):
             app = build_graph()
             final_state = app.invoke(
                 initial_state("Predice el retraso del vuelo AA Chicago-Denver en marzo a las 14:00")

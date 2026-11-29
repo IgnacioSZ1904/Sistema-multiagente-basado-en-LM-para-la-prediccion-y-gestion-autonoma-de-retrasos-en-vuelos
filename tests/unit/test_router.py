@@ -1,7 +1,7 @@
 """
 tests/unit/test_router.py
-============================
-Tests de funcionalidades básicas de graph/router.py.
+=========================
+Tests de funcionalidades básicas de src/sgida/graph/router.py.
 
 Cubren las tres salvaguardas deterministas descritas en safe_next_node():
 límite de iteraciones, nombre de nodo inválido, y prevención de
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from graph.router import END_NODE, VALID_AGENT_NODES, _deterministic_fallback, safe_next_node
+from sgida.graph.router import END_NODE, VALID_AGENT_NODES, _deterministic_fallback, safe_next_node
 
 
 class TestValidAgentNodes:
@@ -62,7 +62,7 @@ class TestSafeNextNodeIterationLimit:
     ):
         state = dict(state_fresh)
         state["iteration"] = 999  # muy por encima de cualquier límite razonable
-        with patch("graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
+        with patch("sgida.graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
             result = safe_next_node(state, "analytical_agent")
         assert result == "communication_agent"
 
@@ -71,21 +71,21 @@ class TestSafeNextNodeIterationLimit:
     ):
         state = dict(state_with_final_response)
         state["iteration"] = 999
-        with patch("graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
+        with patch("sgida.graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
             result = safe_next_node(state, "analytical_agent")
         assert result == END_NODE
 
     def test_iteration_exactly_at_limit_triggers_safeguard(self, state_fresh):
         state = dict(state_fresh)
         state["iteration"] = 10
-        with patch("graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
+        with patch("sgida.graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
             result = safe_next_node(state, "analytical_agent")
         assert result == "communication_agent"
 
     def test_iteration_below_limit_does_not_trigger_safeguard(self, state_fresh):
         state = dict(state_fresh)
         state["iteration"] = 2
-        with patch("graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
+        with patch("sgida.graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
             result = safe_next_node(state, "analytical_agent")
         assert result == "analytical_agent"
 

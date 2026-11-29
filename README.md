@@ -12,10 +12,10 @@ El sistema analiza el histórico de vuelos, predice retrasos y su impacto sobre 
 
 El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor determinista:
 
-- **Supervisor** (`graph/supervisor.py`): decide a qué agente salta el flujo en cada paso. Es 100% determinista (sin LLM) — las reglas de routing dependen solo de qué campos del estado ya están rellenos.
-- **Agente Analítico** (`agents/analytical_agent.py`): procesa el histórico de vuelos (DuckDB) para detectar patrones de retraso (rutas, aeropuertos, franjas horarias, causas) y, ante una consulta de vuelo concreto, calcula estadísticas históricas y predice el retraso esperado y su impacto en operaciones conectadas (cascade risk). La predicción usa un modelo Random Forest (scikit-learn) entrenado sobre el histórico completo (`data/train_delay_model.py`), con un heurístico SQL como respaldo automático si el modelo no está disponible — ver `docs/features/06-prediccion-ml-real/`. Devuelve siempre JSON estructurado, nunca lenguaje natural.
-- **Agente de Gestión de Disrupciones** (`agents/disruption_agent.py`): ante una disrupción detectada, evalúa alternativas de reasignación según un criterio configurable (minimizar pasajeros afectados o coste operativo) y propone acciones concretas.
-- **Agente de Comunicación** (`agents/communication_agent.py`): traduce las decisiones del sistema a lenguaje natural para el operador, y redacta (sin enviar) borradores de notificación para operador y pasajeros afectados.
+- **Supervisor** (`src/sgida/graph/supervisor.py`): decide a qué agente salta el flujo en cada paso. Es 100% determinista (sin LLM) — las reglas de routing dependen solo de qué campos del estado ya están rellenos.
+- **Agente Analítico** (`src/sgida/agents/analytical_agent.py`): procesa el histórico de vuelos (DuckDB) para detectar patrones de retraso (rutas, aeropuertos, franjas horarias, causas) y, ante una consulta de vuelo concreto, calcula estadísticas históricas y predice el retraso esperado y su impacto en operaciones conectadas (cascade risk). La predicción usa un modelo Random Forest (scikit-learn) entrenado sobre el histórico completo (`src/sgida/pipeline/train.py`), con un heurístico SQL como respaldo automático si el modelo no está disponible — ver `docs/features/06-prediccion-ml-real/`. Devuelve siempre JSON estructurado, nunca lenguaje natural.
+- **Agente de Gestión de Disrupciones** (`src/sgida/agents/disruption_agent.py`): ante una disrupción detectada, evalúa alternativas de reasignación según un criterio configurable (minimizar pasajeros afectados o coste operativo) y propone acciones concretas.
+- **Agente de Comunicación** (`src/sgida/agents/communication_agent.py`): traduce las decisiones del sistema a lenguaje natural para el operador, y redacta (sin enviar) borradores de notificación para operador y pasajeros afectados.
 
 ## ⚙️ Funcionalidades principales
 
@@ -38,7 +38,7 @@ El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor dete
 
 ### 1. Requisitos previos
 
-- Python 3.13
+- [uv](https://docs.astral.sh/uv/) (gestiona Python 3.13, el entorno virtual y las dependencias). En Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
 - Node.js 18+ (para el frontend)
 - [Ollama](https://ollama.com) instalado y corriendo localmente
 - El dataset [Flight Delay (Kaggle)](https://www.kaggle.com/datasets/arvindnagaonkar/flight-delay) descargado como `data/Flight_Delay.parquet` (no se sube al repositorio, ver `.gitignore`)
@@ -52,22 +52,22 @@ ollama pull llama3.1
 ### 2. Backend — instalación y datos
 
 ```powershell
-python -m venv venv
-venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+uv sync
 
 copy .env.example .env
 
-python scripts\sort_parquet.py
-python data\data_ingestion.py
+uv run python scripts\sort_parquet.py
+uv run sgida-ingest
 ```
 
-`sort_parquet.py` reordena el Parquet por ciudad de origen y mes, para que las consultas de un vuelo concreto lean solo los bloques que necesitan (de ~750 ms a ~30 ms). `data_ingestion.py` lo valida y construye `data/analytical_db.duckdb` (~2 MB): una vista `flights` sobre el Parquet, sin copiarlo, y tablas agregadas para las consultas generales (de 70-300 ms a 1-3 ms). Ver `docs/features/B4-datos-vista-agregados/`. Es un paso único: solo hace falta repetirlo si cambia el dataset o se mueve el proyecto de carpeta (la vista guarda la ruta absoluta del Parquet).
+`uv sync` crea el entorno virtual `.venv\` e instala el proyecto con las versiones exactas de `uv.lock` (las dependencias se declaran en `pyproject.toml`). Cualquier comando del proyecto se ejecuta con `uv run <comando>`, sin activar el entorno.
+
+`sort_parquet.py` reordena el Parquet por ciudad de origen y mes, para que las consultas de un vuelo concreto lean solo los bloques que necesitan (de ~750 ms a ~30 ms). `sgida-ingest` lo valida y construye `data/analytical_db.duckdb` (~2 MB): una vista `flights` sobre el Parquet, sin copiarlo, y tablas agregadas para las consultas generales (de 70-300 ms a 1-3 ms). Ver `docs/features/B4-datos-vista-agregados/`. Es un paso único: solo hace falta repetirlo si cambia el dataset o se mueve el proyecto de carpeta (la vista guarda la ruta absoluta del Parquet).
 
 Con la base de datos ya creada, entrena el modelo predictivo de retrasos (evolutivo `prediccion-ml-real`):
 
 ```powershell
-venv\Scripts\python data\train_delay_model.py
+uv run sgida-train
 ```
 
 Este script entrena, sobre `data/analytical_db.duckdb`, un regresor y un clasificador (scikit-learn) que sustituyen al heurístico SQL como fuente de `delay_prediction`, y guarda el artefacto en `data/models/delay_model.joblib` (no versionado en git). Es también un paso único: solo hace falta repetirlo si cambia el dataset o si se quiere reentrenar con otros hiperparámetros. Si no se ejecuta (o el artefacto no existe), `analytical_agent` cae automáticamente al heurístico SQL anterior — el sistema funciona igualmente, solo que sin el modelo entrenado. Métricas y proceso de evaluación documentados en `docs/features/06-prediccion-ml-real/model_evaluacion.md`.
@@ -77,7 +77,7 @@ Revisa `.env` y ajusta lo que necesites (modelo de Ollama, umbral de disrupción
 ### 3. Levantar el backend (API)
 
 ```powershell
-venv\Scripts\python -m uvicorn backend.main:app --reload
+uv run uvicorn sgida.api.app:app --reload
 ```
 
 La API queda disponible en `http://127.0.0.1:8000` (documentación interactiva en `http://127.0.0.1:8000/docs`). Endpoints principales, todos bajo `/api`: `/health`, `/query`, `/dashboard`, `/notifications/send`.
@@ -99,13 +99,13 @@ Vite sirve el frontend en `http://localhost:5173` (por defecto), con dos pestañ
 Para probar el sistema por terminal sin levantar API ni frontend:
 
 ```powershell
-venv\Scripts\python main.py
+uv run sgida
 ```
 
 ### 6. Ejecutar los tests
 
 ```powershell
-venv\Scripts\python -m pytest
+uv run pytest
 ```
 
 La suite es autónoma: no necesita Ollama ni el dataset completo. Los tests `requires_db` usan una muestra real del dataset (`tests/fixtures/flights_sample.parquet`, regenerable con `scripts/make_test_db.py`) que se carga en una DuckDB temporal, y los tests de agentes simulan el LLM y la disponibilidad de Ollama.
@@ -113,8 +113,8 @@ La suite es autónoma: no necesita Ollama ni el dataset completo. Los tests `req
 Linter y cobertura, igual que en CI (`.github/workflows/ci.yml`, se ejecuta en cada push y pull request):
 
 ```powershell
-venv\Scripts\ruff check .
-venv\Scripts\python -m pytest --cov=agents --cov=graph --cov=tools --cov=config --cov=backend --cov-report=term
+uv run ruff check .
+uv run pytest --cov=sgida --cov-report=term
 ```
 
 ---
@@ -122,16 +122,22 @@ venv\Scripts\python -m pytest --cov=agents --cov=graph --cov=tools --cov=config 
 ## 📂 Estructura relevante del repositorio
 
 ```
-agents/       Nodos LangGraph de cada agente (analítico, disrupción, comunicación)
-graph/        Estado compartido, supervisor y ensamblaje del grafo
-prompts/      Prompts de sistema de cada agente
-tools/        Herramientas (@tool) que consultan DuckDB o simulan notificaciones
-config/       Configuración central (Settings, factoría del LLM)
-data/         Script de ingesta, entrenamiento del modelo predictivo y base de datos DuckDB (generados localmente)
-backend/      API FastAPI (rutas, schemas, servicios) y CLI
-frontend/     Interfaz React (chat + panel de estado)
-tests/        Suite de tests (unit/ e integration/)
-docs/features/  Documentación de cada evolutivo (metodología en AGENTS.md)
+src/sgida/          Paquete Python del sistema
+  agents/           Nodos LangGraph de cada agente (analítico, disrupción, comunicación)
+  graph/            Estado compartido, supervisor y ensamblaje del grafo
+  prompts/          Prompts de sistema de cada agente
+  tools/            Herramientas (@tool) que consultan DuckDB o simulan notificaciones
+  config/           Configuración (Settings, rutas de datos, LLM) y acceso a DuckDB (db.py)
+  api/              API FastAPI (rutas, schemas, servicios)
+  pipeline/         Ingesta del Parquet (sgida-ingest) y entrenamiento del modelo (sgida-train)
+  cli.py            Chat por terminal (sgida)
+data/               Solo datos: Parquet, base de datos DuckDB, modelo y logs (no versionados)
+scripts/            Utilidades de desarrollo (benchmark, muestra de tests, ordenar el Parquet)
+frontend/           Interfaz React (chat + panel de estado)
+tests/              Suite de tests (unit/ e integration/)
+docs/features/      Documentación de cada evolutivo
+pyproject.toml      Dependencias, comandos y configuración de ruff y pytest
+uv.lock             Versiones exactas de todas las dependencias
 ```
 
 ## 🔄 Metodología

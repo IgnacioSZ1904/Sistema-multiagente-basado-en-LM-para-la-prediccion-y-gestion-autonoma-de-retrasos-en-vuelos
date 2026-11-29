@@ -1,7 +1,7 @@
 """
 tests/unit/test_disruption_tools.py
-======================================
-Tests de funcionalidades básicas de tools/disruption_tools.py.
+===================================
+Tests de funcionalidades básicas de src/sgida/tools/disruption_tools.py.
 
 Igual que test_analytical_tools.py, se ejecutan contra la base de datos
 real y se omiten si no está disponible.
@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from tools.disruption_tools import (
+from sgida.tools.disruption_tools import (
     DISRUPTION_TOOLS,
     estimate_affected_passengers,
     find_alternative_flights,

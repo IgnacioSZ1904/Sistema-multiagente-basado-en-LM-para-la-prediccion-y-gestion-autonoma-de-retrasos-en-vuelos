@@ -1,10 +1,11 @@
 # Credenciales y entorno
 .env
-.venv/*
-venv/*
+.venv/
+venv/
 .python-version
 data/*.duckdb
 data/models/*
+data/notifications_log/
 
 # Datos y archivos pesados (No subir datasets a GitHub)
 *.parquet
@@ -14,6 +15,9 @@ data/models/*
 
 # Python (archivos temporales)
 __pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
 *.py[cod]
 
 # Documentación temporal o de Office

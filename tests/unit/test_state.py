@@ -1,7 +1,7 @@
 """
 tests/unit/test_state.py
-===========================
-Tests de funcionalidades básicas de graph/state.py.
+========================
+Tests de funcionalidades básicas de src/sgida/graph/state.py.
 
 Cubren la construcción del estado inicial y la coherencia de los tipos
 TypedDict definidos, sin dependencias externas (sin LLM, sin DB).
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from langchain_core.messages import BaseMessage
 
-from config.settings import Settings
-from graph.state import (
+from sgida.config.settings import Settings
+from sgida.graph.state import (
     AlternativeCandidate,
     AnalyticsResult,
     DelayPrediction,

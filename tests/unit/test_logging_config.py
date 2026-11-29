@@ -1,7 +1,7 @@
 """
 tests/unit/test_logging_config.py
-====================================
-Tests de config/logging_config.py: nombre jerárquico del logger, nivel
+=================================
+Tests de src/sgida/config/logging_config.py: nombre jerárquico del logger, nivel
 por defecto/configurable vía LOG_LEVEL, e idempotencia de
 configure_logging() (no debe duplicar handlers).
 """
@@ -12,7 +12,7 @@ import logging
 
 import pytest
 
-import config.logging_config as logging_config
+import sgida.config.logging_config as logging_config
 
 
 @pytest.fixture(autouse=True)

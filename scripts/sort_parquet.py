@@ -16,7 +16,7 @@ Seguridad: escribe primero en un fichero temporal, comprueba que tiene
 las mismas filas y los mismos totales que el original y solo entonces lo
 sustituye. El original se puede volver a descargar de Kaggle.
 
-    venv\\Scripts\\python scripts\\sort_parquet.py
+    uv run python scripts/sort_parquet.py
 
 Tras ejecutarlo no hace falta reconstruir la BD: la vista apunta a la
 misma ruta.
@@ -32,8 +32,9 @@ from pathlib import Path
 
 import duckdb
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "data" / "Flight_Delay.parquet"
+from sgida.config.settings import Settings
+
+SOURCE = Path(Settings.PARQUET_PATH)
 TARGET = SOURCE.with_name("Flight_Delay.sorted.tmp.parquet")
 
 SORT_KEYS = "OriginCityName, Month, DestCityName"

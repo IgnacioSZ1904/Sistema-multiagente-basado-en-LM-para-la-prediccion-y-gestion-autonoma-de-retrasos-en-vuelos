@@ -1,7 +1,7 @@
 """
 tests/unit/test_delay_model.py
-=================================
-Tests del pipeline de entrenamiento (data/train_delay_model.py).
+==============================
+Tests del pipeline de entrenamiento (src/sgida/pipeline/train.py).
 
 Se entrena sobre un dataset SINTÉTICO pequeño construido en memoria
 (no sobre las ~30M filas reales de analytical_db.duckdb), para que la
@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from data import train_delay_model as m
+from sgida.pipeline import train as m
 
 
 # ---------------------------------------------------------------------------

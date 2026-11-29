@@ -1,6 +1,6 @@
 """
 tests/integration/test_communication_agent.py
-==================================================
+=============================================
 Tests de integración del agente de comunicación CON EL LLM MOCKEADO.
 
 Ya no hay bucle de tool-calling: una única llamada `with_structured_output`
@@ -15,8 +15,8 @@ from __future__ import annotations
 from typing import cast
 from unittest.mock import MagicMock, patch
 
-from agents.communication_agent import CommunicationOutput, communication_agent
-from graph.state import DisruptionProposal, SGIDAState
+from sgida.agents.communication_agent import CommunicationOutput, communication_agent
+from sgida.graph.state import DisruptionProposal, SGIDAState
 
 
 def _copy_state(state: dict) -> SGIDAState:
@@ -36,7 +36,7 @@ def _mock_structured_llm(mock_get_llm, output: CommunicationOutput) -> MagicMock
 class TestCommunicationAgentTextOnlyResponses:
     """Integración: respuestas sin necesidad de borradores de notificación."""
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_exploratory_result_produces_final_response_text(
         self, mock_get_llm, state_with_exploratory_result
     ):
@@ -51,7 +51,7 @@ class TestCommunicationAgentTextOnlyResponses:
         assert result["draft_notifications"] == []
         assert "messages" in result
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_only_one_llm_call_is_made(self, mock_get_llm, state_with_exploratory_result):
         base_llm = _mock_structured_llm(mock_get_llm, CommunicationOutput(
             final_response="Resumen exploratorio.", draft_notifications=[],
@@ -66,7 +66,7 @@ class TestCommunicationAgentTextOnlyResponses:
 class TestCommunicationAgentDraftNotifications:
     """Integración: reglas de generación de borradores de notificación."""
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_no_disruption_proposal_means_no_drafts(self, mock_get_llm, state_with_exploratory_result):
         _mock_structured_llm(mock_get_llm, CommunicationOutput(
             final_response="Sin disrupciones detectadas.", draft_notifications=[],
@@ -76,7 +76,7 @@ class TestCommunicationAgentDraftNotifications:
 
         assert result["draft_notifications"] == []
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_low_severity_produces_only_operator_draft(
         self, mock_get_llm, state_with_disruption_proposal
     ):
@@ -98,7 +98,7 @@ class TestCommunicationAgentDraftNotifications:
         recipients = {draft["recipient_type"] for draft in result["draft_notifications"]}
         assert recipients == {"operator"}
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_high_severity_produces_operator_and_passenger_drafts(
         self, mock_get_llm, state_with_disruption_proposal
     ):
@@ -117,7 +117,7 @@ class TestCommunicationAgentDraftNotifications:
         recipients = {draft["recipient_type"] for draft in result["draft_notifications"]}
         assert recipients == {"operator", "passenger"}
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_drafts_are_not_sent_only_returned_as_data(
         self, mock_get_llm, state_with_disruption_proposal
     ):
@@ -140,9 +140,9 @@ class TestCommunicationAgentDraftNotifications:
 class TestCommunicationAgentDegradedMode:
     """Modo degradado: Ollama no disponible y sin resultados previos."""
 
-    @patch("agents.communication_agent.Settings.ollama_available", return_value=False)
+    @patch("sgida.agents.communication_agent.Settings.ollama_available", return_value=False)
     def test_degraded_mode_without_prior_results(self, mock_ollama_available, state_fresh):
-        with patch("agents.communication_agent.get_llm") as mock_get_llm:
+        with patch("sgida.agents.communication_agent.get_llm") as mock_get_llm:
             result = communication_agent(_copy_state(state_fresh))
             mock_get_llm.assert_not_called()
 
@@ -153,7 +153,7 @@ class TestCommunicationAgentDegradedMode:
 class TestCommunicationAgentErrorHandling:
     """Integración: comportamiento ante errores previos o fallos del LLM."""
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_state_with_error_produces_user_friendly_message(
         self, mock_get_llm, state_with_error
     ):
@@ -169,7 +169,7 @@ class TestCommunicationAgentErrorHandling:
         assert "Exception" not in result["final_response"]
         assert "Traceback" not in result["final_response"]
 
-    @patch("agents.communication_agent.get_llm")
+    @patch("sgida.agents.communication_agent.get_llm")
     def test_llm_exception_falls_back_to_generic_message_not_crash(
         self, mock_get_llm, state_with_exploratory_result
     ):
@@ -186,7 +186,7 @@ class TestCommunicationAgentErrorHandling:
     def test_empty_state_does_not_crash_context_builder(self, state_fresh):
         # No debe lanzar excepción solo por construir el bloque de contexto,
         # incluso si no hay ningún resultado de agentes previos.
-        from agents.communication_agent import _build_context_block
+        from sgida.agents.communication_agent import _build_context_block
 
         context = _build_context_block(_copy_state(state_fresh))
         assert isinstance(context, str)
