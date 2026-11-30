@@ -39,17 +39,22 @@ El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor dete
 ### 1. Requisitos previos
 
 - [uv](https://docs.astral.sh/uv/) (gestiona Python 3.13, el entorno virtual y las dependencias). En Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
-- Node.js 18+ (para el frontend)
+- Node.js 22.12+ (para el frontend)
 - Un LLM, a elegir con `LLM_PROVIDER` en `.env`:
   - **Groq** (por defecto): crea una clave gratuita en [console.groq.com/keys](https://console.groq.com/keys) y ponla en `GROQ_API_KEY`. Cada consulta tarda segundos. Las preguntas y los resultados de las consultas se envían a Groq (EE. UU.); la interfaz lo avisa.
   - **Ollama** (`LLM_PROVIDER=ollama`): [Ollama](https://ollama.com) instalado y corriendo. Todo se queda en tu máquina, pero en CPU cada consulta tarda minutos.
 - El dataset [Flight Delay (Kaggle)](https://www.kaggle.com/datasets/arvindnagaonkar/flight-delay) descargado como `data/Flight_Delay.parquet` (no se sube al repositorio, ver `.gitignore`)
 
-Solo si usas Ollama, descarga el modelo (por defecto `llama3.1`):
+Solo si usas Ollama, descarga el modelo (por defecto `qwen3:1.7b`, elegido para CPU con `scripts/benchmark_llm.py`: completa una consulta con disrupción en unos 2,8 min; resultados en `docs/benchmark_llm.md`):
 
 ```powershell
-ollama pull llama3.1
+ollama pull qwen3:1.7b
 ```
+
+**Ollama en CPU (sin GPU dedicada).** SGIDA ya fija lo que depende de él (`.env`): hilos = núcleos físicos (`OLLAMA_NUM_THREAD=0`), contexto de 4.096 tokens (`OLLAMA_NUM_CTX`), sin modo de razonamiento (`OLLAMA_REASONING=false`), modelo en memoria 30 min (`OLLAMA_KEEP_ALIVE`) y timeout de 300 s (`OLLAMA_REQUEST_TIMEOUT`). Además, se pueden probar estas variables del **servidor** de Ollama (variables de entorno de Windows; reinicia Ollama tras cambiarlas) y comparar con el benchmark:
+
+- `OLLAMA_FLASH_ATTENTION=1` y `OLLAMA_KV_CACHE_TYPE=q8_0`: menos memoria y, a veces, más velocidad.
+- Backend Vulkan para usar la GPU integrada (Intel Iris Xe): experimental; mídelo antes de dejarlo activo.
 
 ### 2. Backend — instalación y datos
 

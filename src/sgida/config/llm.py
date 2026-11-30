@@ -18,6 +18,7 @@ Los agentes no saben qué proveedor hay detrás: piden `get_llm()` o
 from __future__ import annotations
 
 import logging
+import os
 from functools import lru_cache
 from typing import Any
 
@@ -77,7 +78,7 @@ def unavailable_reason() -> str | None:
     try:
         response = httpx.get(
             f"{Settings.OLLAMA_BASE_URL}/api/tags",
-            timeout=min(Settings.LLM_REQUEST_TIMEOUT, 5.0),
+            timeout=5.0,
         )
         if response.is_success:
             return None
@@ -93,6 +94,29 @@ def llm_available() -> bool:
     return unavailable_reason() is None
 
 
+def physical_cores() -> int:
+    """
+    Núcleos físicos de la CPU (evolutivo B14-qwen-local-cpu), para
+    `num_thread` de Ollama. Los núcleos lógicos del hyperthreading no
+    aceleran la inferencia y pueden frenarla. Con `psutil` (opcional) se
+    leen los físicos; sin él, se aproxima como lógicos / 2.
+    """
+    try:
+        import psutil
+
+        cores = psutil.cpu_count(logical=False)
+        if cores:
+            return cores
+    except ImportError:
+        pass
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
+def ollama_num_thread() -> int:
+    """`OLLAMA_NUM_THREAD` si se ha fijado (> 0); si no, los núcleos físicos."""
+    return Settings.OLLAMA_NUM_THREAD if Settings.OLLAMA_NUM_THREAD > 0 else physical_cores()
+
+
 def _build(max_tokens: int) -> Any:
     name = provider()
     if name == "groq":
@@ -105,7 +129,7 @@ def _build(max_tokens: int) -> Any:
             api_key=Settings.GROQ_API_KEY,
             temperature=Settings.LLM_TEMPERATURE,
             max_tokens=max_tokens,
-            timeout=Settings.LLM_REQUEST_TIMEOUT,
+            timeout=Settings.GROQ_REQUEST_TIMEOUT,
             max_retries=Settings.GROQ_MAX_RETRIES,
         )
 
@@ -119,8 +143,13 @@ def _build(max_tokens: int) -> Any:
         # Cuánto tiempo mantiene Ollama el modelo en memoria entre llamadas;
         # sin esto lo descarga entre turnos del grafo y cada llamada recarga.
         keep_alive=Settings.OLLAMA_KEEP_ALIVE,
+        # Rendimiento en CPU (evolutivo B14-qwen-local-cpu): ventana de
+        # contexto fija, hilos = núcleos físicos y sin modo de razonamiento.
+        num_ctx=Settings.OLLAMA_NUM_CTX,
+        num_thread=ollama_num_thread(),
+        reasoning=Settings.OLLAMA_REASONING,
         client_kwargs={
-            "timeout": httpx.Timeout(Settings.LLM_REQUEST_TIMEOUT, connect=Settings.LLM_CONNECT_TIMEOUT)
+            "timeout": httpx.Timeout(Settings.OLLAMA_REQUEST_TIMEOUT, connect=Settings.LLM_CONNECT_TIMEOUT)
         },
     )
 
@@ -150,7 +179,29 @@ def token_usage(message: Any) -> str:
     usage = getattr(message, "usage_metadata", None)
     if not isinstance(usage, dict) or "input_tokens" not in usage:
         return ""
+    _warn_if_context_nearly_full(usage["input_tokens"])
     return f" · tokens {usage['input_tokens']} entrada / {usage.get('output_tokens', 0)} salida"
+
+
+# Avisar a partir de este uso de la ventana de contexto de Ollama.
+CONTEXT_WARNING_RATIO = 0.8
+
+
+def _warn_if_context_nearly_full(input_tokens: int) -> None:
+    """
+    Con Ollama, si el prompt se acerca a `num_ctx`, el modelo puede recortar
+    el principio del prompt SIN avisar (y perder las instrucciones). Este
+    aviso lo hace visible en el log (evolutivo B14-qwen-local-cpu).
+    """
+    if Settings.LLM_PROVIDER != "ollama":
+        return
+    limit = Settings.OLLAMA_NUM_CTX
+    if input_tokens > CONTEXT_WARNING_RATIO * limit:
+        logger.warning(
+            "El prompt ocupa %d de %d tokens de contexto (OLLAMA_NUM_CTX): "
+            "súbelo si las respuestas pierden instrucciones.",
+            input_tokens, limit,
+        )
 
 
 def invoke_structured(llm: Any, schema: type, messages: list) -> tuple[Any, str]:

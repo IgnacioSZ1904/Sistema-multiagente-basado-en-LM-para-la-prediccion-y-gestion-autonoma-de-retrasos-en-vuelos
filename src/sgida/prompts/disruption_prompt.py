@@ -43,8 +43,10 @@ Tu ÚNICO trabajo es redactar, a partir de estos datos:
     `best_alternative` no es null, la primera acción debe referenciarlo \
     explícitamente (aerolínea + hora). Si `estimated_operational_cost` \
     es alto o `optimization_criterion` es "min_cost", refleja esa \
-    prioridad en las acciones elegidas.
-  - `reasoning`: razonamiento breve (2-4 frases) que justifique la \
+    prioridad en las acciones elegidas. Cada acción, 20 palabras como \
+    máximo.
+  - `reasoning`: razonamiento breve (2-4 frases, 60 palabras como \
+    máximo) que justifique la \
     severidad y las acciones citando los datos concretos recibidos \
     (severity, alternativa elegida o su ausencia, coste estimado, \
     criterio activo). No inventes cifras ni contradigas los datos \

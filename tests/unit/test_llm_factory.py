@@ -140,3 +140,88 @@ class TestTokenUsage:
             "raw": None, "parsed": None, "parsing_error": ValueError("JSON inválido")}
         with pytest.raises(ValueError, match="JSON inválido"):
             llm.invoke_structured(model, _Schema, [])
+
+
+# ---------------------------------------------------------------------------
+# Evolutivo B14-qwen-local-cpu: rendimiento de Ollama en CPU
+# ---------------------------------------------------------------------------
+
+class TestOllamaCpuSettings:
+    def test_chatollama_gets_cpu_parameters(self, monkeypatch):
+        _use(monkeypatch, "ollama")
+        monkeypatch.setattr(Settings, "OLLAMA_NUM_CTX", 4096)
+        monkeypatch.setattr(Settings, "OLLAMA_NUM_THREAD", 4)
+        monkeypatch.setattr(Settings, "OLLAMA_REASONING", False)
+
+        model = llm.get_llm()
+
+        assert model.num_ctx == 4096
+        assert model.num_thread == 4
+        assert model.reasoning is False
+
+    def test_num_thread_zero_means_physical_cores(self, monkeypatch):
+        _use(monkeypatch, "ollama")
+        monkeypatch.setattr(Settings, "OLLAMA_NUM_THREAD", 0)
+        monkeypatch.setattr(llm, "physical_cores", lambda: 6)
+
+        assert llm.get_llm().num_thread == 6
+
+    def test_physical_cores_without_psutil_halves_logical(self, monkeypatch):
+        import builtins
+
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "psutil":
+                raise ImportError
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setattr(llm.os, "cpu_count", lambda: 8)
+        assert llm.physical_cores() == 4
+
+
+class TestTimeoutsPerProvider:
+    def test_ollama_uses_its_own_long_timeout(self, monkeypatch):
+        _use(monkeypatch, "ollama")
+        monkeypatch.setattr(Settings, "OLLAMA_REQUEST_TIMEOUT", 300.0)
+        with patch("langchain_ollama.chat_models.ChatOllama.__init__", return_value=None) as init:
+            llm.get_llm()
+        timeout = init.call_args.kwargs["client_kwargs"]["timeout"]
+        assert timeout.read == 300.0
+
+    def test_groq_keeps_a_short_timeout(self, monkeypatch):
+        _use(monkeypatch, "groq", FAKE_KEY)
+        monkeypatch.setattr(Settings, "GROQ_REQUEST_TIMEOUT", 20.0)
+        assert llm.get_llm().request_timeout == 20.0
+
+    def test_old_llm_request_timeout_still_sets_groq_timeout(self, monkeypatch):
+        # Compatibilidad con un .env anterior a B14 (antes era común a los dos).
+        from sgida.config.settings import _groq_timeout_from_env
+
+        monkeypatch.delenv("GROQ_REQUEST_TIMEOUT", raising=False)
+        monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "33")
+        assert _groq_timeout_from_env() == 33.0
+        monkeypatch.setenv("GROQ_REQUEST_TIMEOUT", "15")
+        assert _groq_timeout_from_env() == 15.0
+
+
+class TestContextWarning:
+    def _message(self, input_tokens):
+        return MagicMock(usage_metadata={"input_tokens": input_tokens, "output_tokens": 10})
+
+    def test_warns_when_prompt_nearly_fills_ollama_context(self, monkeypatch, caplog):
+        _use(monkeypatch, "ollama")
+        monkeypatch.setattr(Settings, "OLLAMA_NUM_CTX", 4096)
+        with caplog.at_level(logging.WARNING):
+            llm.token_usage(self._message(3500))
+        assert "OLLAMA_NUM_CTX" in caplog.text
+
+    def test_no_warning_with_room_or_with_groq(self, monkeypatch, caplog):
+        _use(monkeypatch, "ollama")
+        monkeypatch.setattr(Settings, "OLLAMA_NUM_CTX", 4096)
+        with caplog.at_level(logging.WARNING):
+            llm.token_usage(self._message(2000))
+            _use(monkeypatch, "groq", FAKE_KEY)
+            llm.token_usage(self._message(8000))
+        assert "OLLAMA_NUM_CTX" not in caplog.text

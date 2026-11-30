@@ -51,6 +51,15 @@ def _path(env_var: str, default: Path) -> str:
     return str(path)
 
 
+def _groq_timeout_from_env() -> float:
+    """
+    Timeout de Groq (evolutivo B14-qwen-local-cpu). `LLM_REQUEST_TIMEOUT`
+    era el nombre anterior, común a los dos proveedores; se sigue
+    aceptando para no romper un .env existente.
+    """
+    return float(os.getenv("GROQ_REQUEST_TIMEOUT") or os.getenv("LLM_REQUEST_TIMEOUT") or "20")
+
+
 # ---------------------------------------------------------------------------
 # Configuración
 # ---------------------------------------------------------------------------
@@ -68,27 +77,51 @@ class Settings:
     # red, con espera entre intentos. El plan gratuito permite 8.000
     # tokens/minuto: dos consultas seguidas pueden chocar con él.
     GROQ_MAX_RETRIES: int = int(os.getenv("GROQ_MAX_RETRIES", "3"))
+    # Timeout por llamada (evolutivo B14-qwen-local-cpu). Groq responde en
+    # 1-3 s, así que 20 s detecta un cuelgue pronto. `LLM_REQUEST_TIMEOUT`
+    # era el nombre anterior (común a los dos proveedores) y se sigue
+    # aceptando para no romper un .env existente.
+    GROQ_REQUEST_TIMEOUT: float = _groq_timeout_from_env()
 
     # Ollama: modelo local.
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "llama3.1")
+    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen3:1.7b")
+    # --- Rendimiento en CPU (evolutivo B14-qwen-local-cpu) --------------
+    # En CPU una llamada puede tardar minutos: timeout propio, mucho mayor
+    # que el de Groq.
+    OLLAMA_REQUEST_TIMEOUT: float = float(os.getenv("OLLAMA_REQUEST_TIMEOUT", "300"))
+    # Ventana de contexto en tokens. Si se queda corta, Ollama recorta el
+    # prompt SIN avisar; si es enorme, gasta RAM y tiempo. El prompt más
+    # largo de SGIDA ronda 2.500 tokens + la salida.
+    OLLAMA_NUM_CTX: int = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
+    # Hilos de CPU. 0 = automático: núcleos físicos (ver llm.physical_cores).
+    OLLAMA_NUM_THREAD: int = int(os.getenv("OLLAMA_NUM_THREAD", "0"))
+    # Modo de razonamiento ("thinking") de modelos como Qwen3: escribe un
+    # razonamiento interno antes de responder. En CPU multiplica el tiempo,
+    # y nuestras tareas (extraer argumentos, redactar con datos dados) no
+    # lo necesitan.
+    OLLAMA_REASONING: bool = os.getenv("OLLAMA_REASONING", "false").strip().lower() in {"1", "true", "yes"}
 
     # --- Parámetros del LLM ----------------------------------------------
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
-    LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "2048"))
+    # Red de seguridad para disrupción y comunicación (B14: 2048 → 1024).
+    # La longitud real la marcan los prompts; cortar la generación a mitad
+    # dejaría el JSON de la salida estructurada incompleto. La salida más
+    # larga medida (comunicación) ronda 890 tokens.
+    LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "1024"))
     # Los turnos ReAct de bind_tools (analytical_agent) solo emiten
     # tool_calls, nunca prosa larga, así que usan un límite mucho menor que
     # LLM_MAX_TOKENS (que sí necesitan communication_agent/disruption_agent
     # para redactar su narrativa). Esto acota el peor caso de latencia de
     # decodificación en CPU sin tocar el límite de los otros agentes.
     LLM_MAX_TOKENS_TOOLS: int = int(os.getenv("LLM_MAX_TOKENS_TOOLS", "256"))
-    LLM_REQUEST_TIMEOUT: float = float(os.getenv("LLM_REQUEST_TIMEOUT", "20"))
     LLM_CONNECT_TIMEOUT: float = float(os.getenv("LLM_CONNECT_TIMEOUT", "10"))
     # Cuanto tiempo mantiene Ollama el modelo cargado en memoria entre
     # llamadas (formato Ollama: "30m", "1h", etc.). Sin esto, Ollama usa su
     # default de 5 minutos y descarga el modelo entre turnos del grafo,
     # forzando una recarga completa (decenas de segundos) en cada llamada.
-    OLLAMA_KEEP_ALIVE: str = os.getenv("OLLAMA_KEEP_ALIVE", "5m")
+    # B14: 5m → 30m, para no recargar el modelo (10-30 s) entre consultas.
+    OLLAMA_KEEP_ALIVE: str = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
 
     # --- Datos (evolutivo B5-empaquetado-pyproject) ------------------------
     # Todas las rutas salen de DATA_DIR salvo que se definan una a una.

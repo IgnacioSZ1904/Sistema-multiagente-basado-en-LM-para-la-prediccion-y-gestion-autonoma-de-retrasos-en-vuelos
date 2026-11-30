@@ -130,11 +130,17 @@ def _invoke_with_retry(llm_with_tools: Any, messages: list, turn: int) -> AIMess
     raise last_exc  # pragma: no cover - inalcanzable: el bucle siempre retorna o relanza
 
 
+def _call_key(tool_call: dict) -> tuple[str, str]:
+    """Clave de una tool_call: nombre y argumentos normalizados (orden de claves indiferente)."""
+    return tool_call["name"], json.dumps(tool_call["args"], sort_keys=True, default=str)
+
+
 def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[str, dict, str]]:
     """
     Ejecuta el bucle ReAct manual: el LLM decide qué herramientas llamar,
     este código las ejecuta, hasta que el LLM no solicita más
-    herramientas o se alcanza _MAX_REACT_TURNS.
+    herramientas, solo repite llamadas ya ejecutadas o se alcanza
+    _MAX_REACT_TURNS.
 
     Returns
     -------
@@ -157,6 +163,10 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
     ]
 
     tool_results: list[tuple[str, dict, str]] = []
+    # Resultados ya obtenidos, por (tool, argumentos). Los modelos pequeños
+    # (p. ej. qwen3:1.7b) repiten la misma llamada hasta agotar los turnos
+    # (evolutivo B14-qwen-local-cpu).
+    seen: dict[tuple[str, str], str] = {}
 
     for turn in range(_MAX_REACT_TURNS):
         response: AIMessage = _invoke_with_retry(llm_with_tools, messages, turn)
@@ -166,9 +176,23 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
             # El LLM considera que ya tiene suficiente información.
             break
 
+        if all(_call_key(tc) in seen for tc in response.tool_calls):
+            # Solo pide lo que ya tiene: otro turno no aportaría nada nuevo.
+            logger.info(
+                "El LLM repite tools ya ejecutadas (%s); se corta el bucle ReAct en el turno %d/%d.",
+                [tc["name"] for tc in response.tool_calls], turn + 1, _MAX_REACT_TURNS,
+            )
+            break
+
         for tool_call in response.tool_calls:
             tool_name = tool_call["name"]
             tool_args = tool_call["args"]
+            key = _call_key(tool_call)
+            if key in seen:
+                # Repetida dentro de un turno con tools nuevas: se reutiliza el
+                # resultado sin ejecutarla ni duplicarla en tool_results.
+                messages.append(ToolMessage(content=seen[key], tool_call_id=tool_call["id"]))
+                continue
             tool_fn = _TOOLS_BY_NAME.get(tool_name)
 
             tool_start = time.perf_counter()
@@ -190,6 +214,7 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
                         tool_name, tool_args, tool_elapsed_ms, exc,
                     )
 
+            seen[key] = str(result_content)
             tool_results.append((tool_name, tool_args, str(result_content)))
             messages.append(
                 ToolMessage(content=str(result_content), tool_call_id=tool_call["id"])

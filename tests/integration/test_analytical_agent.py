@@ -528,12 +528,17 @@ class TestAnalyticalAgentReactLoopBehavior:
 
     @patch("sgida.agents.analytical_agent.get_tool_llm")
     def test_respects_max_react_turns_limit(self, mock_get_llm, state_fresh):
-        # El LLM "insiste" en pedir tools indefinidamente; el bucle debe
+        # El LLM "insiste" en pedir tools nuevas indefinidamente; el bucle debe
         # detenerse tras _MAX_REACT_TURNS turnos (3), no continuar para siempre.
+        # Son tools distintas: si repitiera la misma, el bucle se cortaría antes
+        # (evolutivo B14-qwen-local-cpu).
         react_llm = MagicMock()
-        react_llm.invoke.return_value = _make_ai_message_with_tool_calls([
-            ("get_delay_by_month", {}),
-        ])
+        react_llm.invoke.side_effect = [
+            _make_ai_message_with_tool_calls([("get_delay_by_month", {})]),
+            _make_ai_message_with_tool_calls([("get_delay_by_hour", {})]),
+            _make_ai_message_with_tool_calls([("get_top_delay_airports", {"limit": 5})]),
+            _make_ai_message_with_tool_calls([("get_delay_causes_breakdown", {})]),
+        ]
 
         base_llm = MagicMock()
         base_llm.bind_tools.return_value = react_llm

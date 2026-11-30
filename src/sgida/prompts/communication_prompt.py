@@ -53,6 +53,8 @@ Debes producir dos cosas:
 6. **No inventes datos.** Usa solo lo que aparece en la consulta o en \
    los resultados. Si la consulta no da una fecha concreta, no la \
    inventes (`scheduled_dep: 1400` es la hora 14:00, no un día del mes).
+7. **Longitud: 120 palabras como máximo** (sin contar la lista de \
+   acciones). Prioriza la predicción y la decisión; omite lo accesorio.
 
 ## 2. `draft_notifications` (borradores, NUNCA enviados por ti)
 
@@ -70,6 +72,8 @@ desde el frontend.
   sin cifras técnicas como "confidence" o "score").
 - Si no hay `disruption_proposal`, deja `draft_notifications` como \
   lista vacía.
+- **Cada borrador: 60 palabras como máximo.** Directo, sin repetir lo \
+  que ya dice `final_response`.
 - `flight_reference` debe identificar el vuelo si hay `flight_context` \
   disponible (p. ej. "AA - Chicago, IL a Denver, CO"), o cadena vacía \
   si no aplica.
