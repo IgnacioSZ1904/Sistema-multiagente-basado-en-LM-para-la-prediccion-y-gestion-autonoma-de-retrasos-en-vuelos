@@ -1,0 +1,79 @@
+/*
+ * Estilos globales (evolutivo B9-frontend-typescript, fase 2).
+ * Tailwind v4 se configura en CSS: `@theme inline` convierte las variables
+ * de abajo en utilidades (`bg-primary`, `text-muted-foreground`…). Es el
+ * esquema de colores de shadcn/ui, con el azul de SGIDA como primario.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+:root {
+  --radius: 0.75rem;
+  --background: #f4f6fb;
+  --foreground: #1a2433;
+  --card: #ffffff;
+  --card-foreground: #1a2433;
+  --primary: #2f80ed;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f4f9;
+  --secondary-foreground: #1a2433;
+  --muted: #f1f4f9;
+  --muted-foreground: #5b6b82;
+  --accent: #dbe9fd;
+  --accent-foreground: #1a2433;
+  --destructive: #d64545;
+  --border: #e3e8f0;
+  --input: #d9e0ea;
+  --ring: #2f80ed;
+  --warning: #fff7e6;
+  --warning-foreground: #7a5a12;
+
+  /* Gráficos (validados con la skill de dataviz: CVD y contraste). */
+  --chart-1: #257de0; /* sin disrupción */
+  --chart-2: #f47230; /* con disrupción */
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-serious: #f18a59;
+  --status-critical: #dc3c3d;
+}
+
+@theme inline {
+  --font-sans: Inter, system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-status-good: var(--status-good);
+  --color-status-warning: var(--status-warning);
+  --color-status-serious: var(--status-serious);
+  --color-status-critical: var(--status-critical);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}

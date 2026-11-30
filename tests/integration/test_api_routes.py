@@ -225,6 +225,27 @@ class TestDashboardRoute:
         assert data["metrics"]["total_queries"] == 0
         assert data["notifications"] == []
 
+    def test_dashboard_tolerates_results_saved_before_current_state(self, client):
+        # B9: una consulta guardada antes de B7 no trae `disruption_probability`
+        # ni todos los campos de la propuesta; el panel debe seguir cargando.
+        from sgida.api.services import conversation_store
+
+        conversation_id = conversation_store.create_conversation("consulta antigua")
+        message_id = conversation_store.create_assistant_message(conversation_id, "consulta antigua", None)
+        conversation_store.finish_message(message_id, {
+            "final_response": "ok",
+            "delay_prediction": {"expected_arr_delay_min": 52.4, "is_disruption": True},
+            "disruption_proposal": {"severity": "high"},
+        })
+
+        response = client.get("/api/dashboard")
+
+        assert response.status_code == 200
+        entry = response.json()["recent_activity"][0]
+        assert entry["delay_prediction"]["is_disruption"] is True
+        assert entry["delay_prediction"]["disruption_probability"] is None
+        assert entry["disruption_proposal"] == {"severity": "high", "actions": []}
+
 
 class TestRoutesRoute:
     def test_routes_returns_origins_and_routes_shape(self, client, monkeypatch):

@@ -1,0 +1,1408 @@
+{
+  "components": {
+    "schemas": {
+      "ActivityEntry": {
+        "properties": {
+          "delay_prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DelaySummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disruption_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "flight_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "optimization_criterion": {
+            "default": "",
+            "title": "Optimization Criterion",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "title": "ActivityEntry",
+        "type": "object"
+      },
+      "AlternativeCandidate": {
+        "description": "Candidato de vuelo alternativo evaluado por el agente de disrupciones.",
+        "properties": {
+          "airline": {
+            "title": "Airline",
+            "type": "string"
+          },
+          "avg_arr_delay_min": {
+            "title": "Avg Arr Delay Min",
+            "type": "number"
+          },
+          "reliability_pct": {
+            "title": "Reliability Pct",
+            "type": "number"
+          },
+          "scheduled_dep": {
+            "title": "Scheduled Dep",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "selected": {
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "airline",
+          "scheduled_dep",
+          "avg_arr_delay_min",
+          "reliability_pct",
+          "score",
+          "selected"
+        ],
+        "title": "AlternativeCandidate",
+        "type": "object"
+      },
+      "CascadeRiskFlight": {
+        "description": "Vuelo con exposición histórica a retraso de aeronave tardía.",
+        "properties": {
+          "airline": {
+            "title": "Airline",
+            "type": "string"
+          },
+          "avg_late_aircraft_delay_min": {
+            "title": "Avg Late Aircraft Delay Min",
+            "type": "number"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "scheduled_dep": {
+            "title": "Scheduled Dep",
+            "type": "integer"
+          },
+          "total_flights": {
+            "title": "Total Flights",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "destination",
+          "airline",
+          "scheduled_dep",
+          "avg_late_aircraft_delay_min",
+          "total_flights"
+        ],
+        "title": "CascadeRiskFlight",
+        "type": "object"
+      },
+      "ConversationDetail": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/MessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at",
+          "messages"
+        ],
+        "title": "ConversationDetail",
+        "type": "object"
+      },
+      "ConversationSummary": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ConversationSummary",
+        "type": "object"
+      },
+      "DashboardResponse": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "notifications": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            },
+            "title": "Notifications",
+            "type": "array"
+          },
+          "recent_activity": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntry"
+            },
+            "title": "Recent Activity",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recent_activity",
+          "metrics",
+          "notifications"
+        ],
+        "title": "DashboardResponse",
+        "type": "object"
+      },
+      "DelayPrediction": {
+        "description": "Resultado del análisis predictivo sobre un vuelo.",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "disruption_probability": {
+            "title": "Disruption Probability",
+            "type": "number"
+          },
+          "expected_arr_delay_min": {
+            "title": "Expected Arr Delay Min",
+            "type": "number"
+          },
+          "expected_dep_delay_min": {
+            "title": "Expected Dep Delay Min",
+            "type": "number"
+          },
+          "is_disruption": {
+            "title": "Is Disruption",
+            "type": "boolean"
+          },
+          "main_cause": {
+            "title": "Main Cause",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_dep_delay_min",
+          "expected_arr_delay_min",
+          "is_disruption",
+          "confidence",
+          "main_cause",
+          "disruption_probability"
+        ],
+        "title": "DelayPrediction",
+        "type": "object"
+      },
+      "DelaySummary": {
+        "properties": {
+          "disruption_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disruption Probability"
+          },
+          "expected_arr_delay_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Arr Delay Min"
+          },
+          "is_disruption": {
+            "default": false,
+            "title": "Is Disruption",
+            "type": "boolean"
+          },
+          "main_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Cause"
+          }
+        },
+        "title": "DelaySummary",
+        "type": "object"
+      },
+      "DisruptionProposal": {
+        "description": "Propuesta de actuación generada por el agente de disrupciones.",
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "affected_passengers_est": {
+            "title": "Affected Passengers Est",
+            "type": "integer"
+          },
+          "alternative_flights": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alternative Flights",
+            "type": "array"
+          },
+          "alternatives_considered": {
+            "items": {
+              "$ref": "#/components/schemas/AlternativeCandidate"
+            },
+            "title": "Alternatives Considered",
+            "type": "array"
+          },
+          "estimated_operational_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Operational Cost"
+          },
+          "optimization_criterion": {
+            "title": "Optimization Criterion",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "reasoning": {
+            "title": "Reasoning",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_context": {
+            "$ref": "#/components/schemas/DisruptionSourceContext"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "severity",
+          "actions",
+          "affected_passengers_est",
+          "alternative_flights",
+          "reasoning",
+          "optimization_criterion",
+          "alternatives_considered",
+          "estimated_operational_cost",
+          "source_context"
+        ],
+        "title": "DisruptionProposal",
+        "type": "object"
+      },
+      "DisruptionSourceContext": {
+        "description": "Copia embebida del contexto del agente analítico que motivó la\npropuesta, para que `DisruptionProposal` sea autocontenido de cara\na un informe posterior (no requiere volver a leer otros campos del\nestado).",
+        "properties": {
+          "cascade_risk_context": {
+            "items": {
+              "$ref": "#/components/schemas/CascadeRiskFlight"
+            },
+            "title": "Cascade Risk Context",
+            "type": "array"
+          },
+          "delay_prediction": {
+            "$ref": "#/components/schemas/DelayPrediction"
+          },
+          "flight_context": {
+            "$ref": "#/components/schemas/FlightContext"
+          }
+        },
+        "title": "DisruptionSourceContext",
+        "type": "object"
+      },
+      "DraftOut": {
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "flight_reference": {
+            "title": "Flight Reference",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "integer"
+          },
+          "recipient_type": {
+            "title": "Recipient Type",
+            "type": "string"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message_id",
+          "recipient_type",
+          "message",
+          "flight_reference",
+          "channel",
+          "status"
+        ],
+        "title": "DraftOut",
+        "type": "object"
+      },
+      "DraftSendResponse": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/DraftOut"
+          },
+          "notification": {
+            "additionalProperties": true,
+            "title": "Notification",
+            "type": "object"
+          }
+        },
+        "required": [
+          "notification",
+          "draft"
+        ],
+        "title": "DraftSendResponse",
+        "type": "object"
+      },
+      "FlightContext": {
+        "description": "Contexto de un vuelo concreto sobre el que se ha lanzado una consulta.\nLos campos son opcionales porque el usuario puede proporcionar solo\nalgunos (p.ej. solo aerolínea y ruta sin fecha concreta).",
+        "properties": {
+          "airline": {
+            "title": "Airline",
+            "type": "string"
+          },
+          "day": {
+            "title": "Day",
+            "type": "integer"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "distance": {
+            "title": "Distance",
+            "type": "number"
+          },
+          "flight_date": {
+            "title": "Flight Date",
+            "type": "string"
+          },
+          "month": {
+            "title": "Month",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "scheduled_arr": {
+            "title": "Scheduled Arr",
+            "type": "integer"
+          },
+          "scheduled_dep": {
+            "title": "Scheduled Dep",
+            "type": "integer"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "title": "FlightContext",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "llm_external": {
+            "title": "Llm External",
+            "type": "boolean"
+          },
+          "llm_provider": {
+            "title": "Llm Provider",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "llm_provider",
+          "model",
+          "llm_external"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "MessageOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "drafts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DraftOut"
+            },
+            "title": "Drafts",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "optimization_criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optimization Criterion"
+          },
+          "progress": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProgressStep"
+            },
+            "title": "Progress",
+            "type": "array"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content",
+          "status",
+          "created_at"
+        ],
+        "title": "MessageOut",
+        "type": "object"
+      },
+      "Metrics": {
+        "properties": {
+          "severity_distribution": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Severity Distribution",
+            "type": "object"
+          },
+          "total_disruptions": {
+            "title": "Total Disruptions",
+            "type": "integer"
+          },
+          "total_queries": {
+            "title": "Total Queries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_queries",
+          "total_disruptions",
+          "severity_distribution"
+        ],
+        "title": "Metrics",
+        "type": "object"
+      },
+      "NotificationEntry": {
+        "properties": {
+          "channel": {
+            "default": "",
+            "title": "Channel",
+            "type": "string"
+          },
+          "flight_reference": {
+            "default": "",
+            "title": "Flight Reference",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "notification_id": {
+            "default": "",
+            "title": "Notification Id",
+            "type": "string"
+          },
+          "recipient_type": {
+            "default": "",
+            "title": "Recipient Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "default": "",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "title": "NotificationEntry",
+        "type": "object"
+      },
+      "NotificationSendRequest": {
+        "properties": {
+          "channel": {
+            "default": "email",
+            "title": "Channel",
+            "type": "string"
+          },
+          "flight_reference": {
+            "default": "",
+            "title": "Flight Reference",
+            "type": "string"
+          },
+          "message": {
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "recipient_type": {
+            "description": "\"operator\" | \"passenger\" | \"ground_staff\"",
+            "title": "Recipient Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient_type",
+          "message"
+        ],
+        "title": "NotificationSendRequest",
+        "type": "object"
+      },
+      "ProgressStep": {
+        "description": "Un paso del progreso en vivo (evento SSE `agent_start`/`agent_end`).",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Ms"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "agent",
+          "label",
+          "status"
+        ],
+        "title": "ProgressStep",
+        "type": "object"
+      },
+      "ProposalSummary": {
+        "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "severity": {
+            "default": "unknown",
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "title": "ProposalSummary",
+        "type": "object"
+      },
+      "QueryRequest": {
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Conversación a la que se añade la consulta. Si se omite, se crea una nueva.",
+            "title": "Conversation Id"
+          },
+          "optimization_criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Criterio de optimización para el agente de disrupciones: \"min_passengers\" | \"min_cost\". Si se omite, se usa el valor por defecto configurado en el sistema.",
+            "title": "Optimization Criterion"
+          },
+          "query": {
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "QueryRequest",
+        "type": "object"
+      },
+      "QueryResponse": {
+        "properties": {
+          "analytics_result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analytics Result"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "delay_prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DelayPrediction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disruption_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisruptionProposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_notifications": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Notifications"
+          },
+          "drafts": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafts"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "final_response": {
+            "title": "Final Response",
+            "type": "string"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "next_agent": {
+            "title": "Next Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "final_response",
+          "next_agent",
+          "iteration"
+        ],
+        "title": "QueryResponse",
+        "type": "object"
+      },
+      "RoutesResponse": {
+        "properties": {
+          "origins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Origins",
+            "type": "array"
+          },
+          "routes": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Routes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "origins",
+          "routes"
+        ],
+        "title": "RoutesResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "SGIDA Backend",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/conversations": {
+      "get": {
+        "description": "Conversaciones anteriores, la de actividad más reciente primero.",
+        "operationId": "list_conversations_api_conversations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConversationSummary"
+                  },
+                  "title": "Response List Conversations Api Conversations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Conversations",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/api/conversations/{conversation_id}": {
+      "get": {
+        "description": "Una conversación con sus mensajes, progreso y borradores.",
+        "operationId": "get_conversation_api_conversations__conversation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Conversation",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/api/dashboard": {
+      "get": {
+        "operationId": "get_dashboard_api_dashboard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Dashboard",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/drafts/{draft_id}/send": {
+      "post": {
+        "description": "Envía (simulado) un borrador guardado y lo marca como enviado.\nAcción explícita del operador desde el frontend, nunca automática.",
+        "operationId": "send_draft_api_drafts__draft_id__send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftSendResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Draft",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "healthcheck_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Healthcheck",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/notifications/send": {
+      "post": {
+        "description": "Envía (simulado) una notificación previamente redactada como\nborrador por el agente de comunicación. Acción explícita del\noperador desde el frontend — nunca automática.",
+        "operationId": "send_notification_api_notifications_send_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Send Notification Api Notifications Send Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Notification",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/query": {
+      "post": {
+        "description": "Ejecuta la consulta y devuelve el resultado al terminar (sin progreso).",
+        "operationId": "execute_query_api_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Query",
+        "tags": [
+          "query"
+        ]
+      }
+    },
+    "/api/query/stream": {
+      "post": {
+        "description": "Ejecuta la consulta y emite su progreso con Server-Sent Events:\n`start`, `agent_start`, `agent_end`, `final` o `error`, y `ping`.",
+        "operationId": "stream_query_api_query_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Query",
+        "tags": [
+          "query"
+        ]
+      }
+    },
+    "/api/routes": {
+      "get": {
+        "operationId": "get_routes_api_routes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Routes",
+        "tags": [
+          "routes"
+        ]
+      }
+    }
+  }
+}
