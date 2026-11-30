@@ -173,7 +173,7 @@ def _artifact_location(tracking_uri: str) -> str | None:
 class Tracker:
     """Envoltorio mínimo de MLflow para poder desactivarlo con --no-mlflow."""
 
-    def __init__(self, enabled: bool, tracking_uri: str) -> None:
+    def __init__(self, enabled: bool, tracking_uri: str, experiment: str = EXPERIMENT_NAME) -> None:
         self.enabled = enabled
         if not enabled:
             return
@@ -181,9 +181,10 @@ class Tracker:
 
         self.mlflow = mlflow
         mlflow.set_tracking_uri(tracking_uri)
-        if mlflow.get_experiment_by_name(EXPERIMENT_NAME) is None:
-            mlflow.create_experiment(EXPERIMENT_NAME, artifact_location=_artifact_location(tracking_uri))
-        mlflow.set_experiment(EXPERIMENT_NAME)
+        # `experiment` permite reutilizarlo en el eval set (B10, experimento `sgida-eval`).
+        if mlflow.get_experiment_by_name(experiment) is None:
+            mlflow.create_experiment(experiment, artifact_location=_artifact_location(tracking_uri))
+        mlflow.set_experiment(experiment)
 
     def start(self, name: str, nested: bool = False):
         if not self.enabled:

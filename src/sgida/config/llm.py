@@ -117,6 +117,17 @@ def ollama_num_thread() -> int:
     return Settings.OLLAMA_NUM_THREAD if Settings.OLLAMA_NUM_THREAD > 0 else physical_cores()
 
 
+def groq_reasoning_kwargs() -> dict[str, str]:
+    """
+    `reasoning_effort` solo para los modelos gpt-oss, que son los que lo
+    admiten con esos valores; a otros modelos de Groq se lo rechazaría la API
+    (evolutivo B10-evaluacion-llm).
+    """
+    if Settings.GROQ_REASONING_EFFORT and Settings.GROQ_MODEL.startswith("openai/gpt-oss"):
+        return {"reasoning_effort": Settings.GROQ_REASONING_EFFORT}
+    return {}
+
+
 def _build(max_tokens: int) -> Any:
     name = provider()
     if name == "groq":
@@ -131,6 +142,7 @@ def _build(max_tokens: int) -> Any:
             max_tokens=max_tokens,
             timeout=Settings.GROQ_REQUEST_TIMEOUT,
             max_retries=Settings.GROQ_MAX_RETRIES,
+            **groq_reasoning_kwargs(),
         )
 
     from langchain_ollama import ChatOllama

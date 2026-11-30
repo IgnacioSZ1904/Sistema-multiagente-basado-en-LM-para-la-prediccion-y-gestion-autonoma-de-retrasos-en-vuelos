@@ -40,6 +40,7 @@ dependencies = [
 sgida = "sgida.cli:main"
 sgida-ingest = "sgida.pipeline.ingestion:main"
 sgida-train = "sgida.pipeline.train:main"
+sgida-eval = "sgida.evaluation.cli:main"
 
 [dependency-groups]
 dev = [

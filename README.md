@@ -141,6 +141,20 @@ uv run ruff check .
 uv run pytest --cov=sgida --cov-report=term
 ```
 
+### 7. Evaluar la calidad del LLM (eval set)
+
+Los tests simulan el LLM; para medir el modelo real hay un eval set de 50 consultas (`evals/dataset.jsonl`) y el comando `sgida-eval`, que puntúa con métricas deterministas y registra cada ejecución en MLflow (experimento `sgida-eval`). Gasta cuota de Groq, así que no va en CI.
+
+```powershell
+uv run sgida-eval gold                                              # is_disruption esperado, con el modelo ML
+uv run sgida-eval run --model openai/gpt-oss-120b --stage extraction  # solo el agente analítico (50 consultas)
+uv run sgida-eval run --model openai/gpt-oss-120b --stage full        # grafo completo (20 consultas)
+uv run sgida-eval run --model qwen3:1.7b --provider ollama --stage full
+uv run sgida-eval report                                            # escribe docs/evaluacion.md
+```
+
+`run` se puede interrumpir y relanzar: continúa donde lo dejó. Resultados y conclusiones en [`docs/evaluacion.md`](docs/evaluacion.md).
+
 ---
 
 ## 📂 Estructura relevante del repositorio
