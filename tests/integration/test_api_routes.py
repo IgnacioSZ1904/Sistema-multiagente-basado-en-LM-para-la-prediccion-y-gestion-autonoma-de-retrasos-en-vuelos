@@ -41,6 +41,15 @@ class TestHealthRoute:
         assert response.status_code == 200
         assert response.json()["status"] == "ok"
 
+    def test_health_reports_llm_provider_without_paths(self, client, monkeypatch):
+        from sgida.config.settings import Settings
+
+        monkeypatch.setattr(Settings, "LLM_PROVIDER", "groq")
+        body = client.get("/api/health").json()
+        assert body["llm_provider"] == "groq" and body["llm_external"] is True
+        assert body["model"] == Settings.GROQ_MODEL
+        assert "db_path" not in body
+
 
 class TestQueryRoute:
     def test_query_returns_final_response_and_draft_notifications(self, fake_stream_query, client):

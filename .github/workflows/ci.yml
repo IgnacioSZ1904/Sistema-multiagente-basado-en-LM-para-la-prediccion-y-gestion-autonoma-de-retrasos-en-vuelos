@@ -12,8 +12,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      # Doble seguridad: ningún test puede llamar a un Ollama real.
-      OLLAMA_ENABLED: "false"
     steps:
       - uses: actions/checkout@v4
 

@@ -7,6 +7,8 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.text import Text
 
+from sgida.agents.analytical_agent import preload_delay_model
+from sgida.config import llm
 from sgida.config.settings import Settings
 from sgida.graph.state import initial_state
 from sgida.graph.supervisor import build_graph
@@ -15,7 +17,7 @@ console = Console()
 
 _BANNER = """\
 [bold cyan]SGIDA[/bold cyan] — Sistema de Gestión Integral de Disrupciones Aéreas
-[dim]Modelo local: {model}  |  Umbral de disrupción: {threshold} min  |  Criterio de optimización: {criterion}[/dim]
+[dim]Modelo: {model}  |  Umbral de disrupción: {threshold} min  |  Criterio de optimización: {criterion}[/dim]
 
 Escribe tu consulta en lenguaje natural. Ejemplos:
   • \"¿Qué aeropuertos tienen más retrasos?\"
@@ -30,13 +32,19 @@ def _print_banner() -> None:
     console.print(
         Panel(
             _BANNER.format(
-                model=Settings.OLLAMA_MODEL,
+                model=f"{llm.model_name()} ({llm.provider()})",
                 threshold=Settings.DELAY_THRESHOLD_MINUTES,
                 criterion=Settings.DEFAULT_OPTIMIZATION_CRITERION,
             ),
             border_style="cyan",
         )
     )
+    reason = llm.unavailable_reason()
+    if reason:
+        console.print(f"[bold yellow]Aviso:[/bold yellow] {reason} Las consultas irán en modo degradado.")
+    elif llm.is_external():
+        console.print("[dim]Las consultas se procesan con Groq (servicio externo). "
+                      "Para uso 100 % local: LLM_PROVIDER=ollama.[/dim]")
 
 
 def _print_debug_trace(final_state: dict) -> None:
@@ -77,6 +85,7 @@ def _run_single_query(user_query: str) -> None:
 
 
 def main() -> None:
+    preload_delay_model()  # se carga mientras el operador escribe
     _print_banner()
 
     while True:

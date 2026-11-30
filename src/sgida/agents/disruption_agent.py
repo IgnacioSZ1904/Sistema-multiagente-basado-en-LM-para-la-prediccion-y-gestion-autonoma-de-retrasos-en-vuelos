@@ -39,7 +39,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from sgida.config.logging_config import get_logger
-from sgida.config.settings import Settings, get_llm
+from sgida.config.llm import get_llm, invoke_structured, unavailable_reason
+from sgida.config.settings import Settings
 from sgida.graph.state import (
     AlternativeCandidate,
     DisruptionProposal,
@@ -258,7 +259,7 @@ def _synthesize(
     affected_passengers_est: int,
 ) -> DisruptionNarrative:
     """Única llamada LLM del agente: redacta `actions` y `reasoning` a partir de datos ya calculados."""
-    structured_llm = get_llm().with_structured_output(DisruptionNarrative)
+    llm = get_llm()
 
     context = {
         "delay_prediction": delay_prediction,
@@ -279,7 +280,7 @@ def _synthesize(
 
     start = time.perf_counter()
     try:
-        result = structured_llm.invoke([
+        result, tokens = invoke_structured(llm, DisruptionNarrative, [
             SystemMessage(content=DISRUPTION_STRUCTURED_SYSTEM_PROMPT),
             HumanMessage(content=synthesis_prompt),
         ])
@@ -288,7 +289,7 @@ def _synthesize(
         logger.error("Llamada LLM (with_structured_output) -> ERROR tras %.0f ms: %s", elapsed_ms, exc)
         raise
     elapsed_ms = (time.perf_counter() - start) * 1000
-    logger.info("Llamada LLM (with_structured_output) -> OK en %.0f ms", elapsed_ms)
+    logger.info("Llamada LLM (with_structured_output) -> OK en %.0f ms%s", elapsed_ms, tokens)
 
     if isinstance(result, DisruptionNarrative):
         return result
@@ -329,7 +330,8 @@ def disruption_agent(state: SGIDAState) -> dict:
         flight_context=flight_context,
     )
 
-    if not Settings.ollama_available() and not state.get("error"):
+    reason = unavailable_reason()
+    if reason and not state.get("error"):
         return {
             "disruption_proposal": DisruptionProposal(
                 proposal_id=f"PROP-{uuid.uuid4().hex[:8]}",
@@ -337,7 +339,7 @@ def disruption_agent(state: SGIDAState) -> dict:
                 actions=["Revisar manualmente la disrupción en el panel operativo"],
                 affected_passengers_est=0,
                 alternative_flights=[],
-                reasoning="Ollama no está disponible; propuesta mínima generada en modo degradado.",
+                reasoning=f"LLM no disponible ({reason}); propuesta mínima generada en modo degradado.",
                 optimization_criterion=criterion,
                 alternatives_considered=[],
                 estimated_operational_cost=None,

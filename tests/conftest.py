@@ -14,9 +14,11 @@ Incluye, entre otras:
     dataset completo. La muestra se regenera con
     `scripts/make_test_db.py`.
   - `_app_database`: base SQLite de conversaciones vacía por test (B6).
-  - `_ollama_available_by_default`: simula que Ollama está encendido
+  - `_llm_available_by_default`: simula que el LLM está disponible
     para que los agentes no entren en modo degradado por depender de
-    un servicio externo. Los tests `requires_ollama` usan el real.
+    un servicio externo (Groq u Ollama). Los tests `requires_llm` usan
+    el real. Además vacía `GROQ_API_KEY`: ningún test puede llamar a Groq
+    con la clave de tu `.env` (B13).
   - Constructores de SGIDAState de ejemplo para distintos escenarios,
     reutilizables en tests unitarios y de integración.
 """
@@ -24,7 +26,6 @@ Incluye, entre otras:
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
 
 import duckdb
 import pytest
@@ -83,6 +84,9 @@ def _no_published_delay_model(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Settings, "DELAY_MODEL_PATH", str(tmp_path / "sin_modelo.joblib"))
     analytical_agent._DELAY_MODEL_CACHE.clear()
+    # La precarga en segundo plano (API y CLI) podría escribir en la caché
+    # en mitad de otro test: en los tests no se precarga.
+    monkeypatch.setattr("sgida.api.app.preload_delay_model", lambda: None)
     yield
     analytical_agent._DELAY_MODEL_CACHE.clear()
 
@@ -123,21 +127,30 @@ def _skip_if_no_db(request, db_available):
 # Ollama simulado por defecto
 # ---------------------------------------------------------------------------
 
+_AGENT_MODULES = ("analytical_agent", "disruption_agent", "communication_agent")
+
+
 @pytest.fixture(autouse=True)
-def _ollama_available_by_default(request):
+def _llm_available_by_default(request, monkeypatch):
     """
-    `Settings.ollama_available()` hace una petición HTTP real. Sin esta
-    fixture, los tests de agentes (que ya simulan el LLM) fallarían si
-    Ollama está apagado, porque el agente entra en modo degradado antes
-    de llamar al LLM simulado. Un test que quiera el caso "Ollama
-    apagado" lo simula con su propio `patch`, que se aplica después y
-    tiene prioridad.
+    `unavailable_reason()` mira la clave de Groq o hace una petición HTTP a
+    Ollama. Sin esta fixture, los tests de agentes (que ya simulan el LLM)
+    dependerían de tu `.env` o de tener Ollama encendido. Cada agente
+    importa la función con su nombre, así que se simula en cada módulo.
+    Un test que quiera el caso "LLM no disponible" pone su propio `patch`,
+    que se aplica después y tiene prioridad.
     """
-    if request.node.get_closest_marker("requires_ollama"):
+    if request.node.get_closest_marker("requires_llm"):
         yield
         return
-    with patch.object(Settings, "ollama_available", return_value=True):
-        yield
+    monkeypatch.setattr(Settings, "GROQ_API_KEY", "")
+    from sgida.config import llm
+
+    llm.get_llm.cache_clear()
+    llm.get_tool_llm.cache_clear()
+    for module in _AGENT_MODULES:
+        monkeypatch.setattr(f"sgida.agents.{module}.unavailable_reason", lambda: None)
+    yield
 
 
 # ---------------------------------------------------------------------------

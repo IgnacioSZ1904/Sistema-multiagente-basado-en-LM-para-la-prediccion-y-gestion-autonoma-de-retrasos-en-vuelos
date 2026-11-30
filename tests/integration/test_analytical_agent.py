@@ -565,11 +565,11 @@ class TestAnalyticalAgentReactLoopBehavior:
 
 
 class TestAnalyticalAgentDegradedMode:
-    """Modo degradado: Ollama no disponible."""
+    """Modo degradado: LLM no disponible."""
 
-    @patch("sgida.agents.analytical_agent.Settings.ollama_available", return_value=False)
+    @patch("sgida.agents.analytical_agent.unavailable_reason", return_value="Falta GROQ_API_KEY")
     def test_degraded_mode_returns_typed_empty_result_without_calling_llm(
-        self, mock_ollama_available, state_fresh
+        self, mock_unavailable_reason, state_fresh
     ):
         with patch("sgida.agents.analytical_agent.get_tool_llm") as mock_get_llm:
             result = analytical_agent(_copy_state(state_fresh))

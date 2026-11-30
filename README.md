@@ -4,7 +4,7 @@
 
 ## 📌 Descripción del proyecto
 
-Este repositorio contiene el Trabajo de Fin de Grado (TFG) centrado en el diseño y desarrollo de un sistema multiagente basado en un Modelo de Lenguaje (LLM) local (Ollama). El objetivo es mitigar el impacto operativo de los retrasos aéreos, un problema que genera un efecto dominó en la red aeroportuaria.
+Este repositorio contiene el Trabajo de Fin de Grado (TFG) centrado en el diseño y desarrollo de un sistema multiagente basado en un Modelo de Lenguaje (LLM), en la nube (Groq) o 100 % local (Ollama). El objetivo es mitigar el impacto operativo de los retrasos aéreos, un problema que genera un efecto dominó en la red aeroportuaria.
 
 El sistema analiza el histórico de vuelos, predice retrasos y su impacto sobre operaciones conectadas, y propone respuestas de forma autónoma, usando como base de conocimiento un dataset real de vuelos comerciales en EE. UU. (BTS/Kaggle).
 
@@ -27,7 +27,7 @@ El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor dete
 
 ## 🛠️ Stack tecnológico
 
-- **Backend**: Python, FastAPI, LangChain + LangGraph, Ollama (LLM local).
+- **Backend**: Python, FastAPI, LangChain + LangGraph; LLM con Groq (por defecto) u Ollama (local).
 - **Datos**: DuckDB sobre un dataset histórico de vuelos (Parquet).
 - **Frontend**: React + Vite.
 - **Tests**: pytest.
@@ -40,10 +40,12 @@ El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor dete
 
 - [uv](https://docs.astral.sh/uv/) (gestiona Python 3.13, el entorno virtual y las dependencias). En Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
 - Node.js 18+ (para el frontend)
-- [Ollama](https://ollama.com) instalado y corriendo localmente
+- Un LLM, a elegir con `LLM_PROVIDER` en `.env`:
+  - **Groq** (por defecto): crea una clave gratuita en [console.groq.com/keys](https://console.groq.com/keys) y ponla en `GROQ_API_KEY`. Cada consulta tarda segundos. Las preguntas y los resultados de las consultas se envían a Groq (EE. UU.); la interfaz lo avisa.
+  - **Ollama** (`LLM_PROVIDER=ollama`): [Ollama](https://ollama.com) instalado y corriendo. Todo se queda en tu máquina, pero en CPU cada consulta tarda minutos.
 - El dataset [Flight Delay (Kaggle)](https://www.kaggle.com/datasets/arvindnagaonkar/flight-delay) descargado como `data/Flight_Delay.parquet` (no se sube al repositorio, ver `.gitignore`)
 
-Descarga el modelo de Ollama que vayas a usar (por defecto `llama3.1`):
+Solo si usas Ollama, descarga el modelo (por defecto `llama3.1`):
 
 ```powershell
 ollama pull llama3.1
@@ -72,12 +74,12 @@ Para reentrenarlo (opcional; solo si cambia el dataset o se quieren probar otros
 uv sync --group train                     # mlflow, lightgbm, catboost, matplotlib
 uv run sgida-train --sample-rows 50000    # prueba rápida (no toca el modelo publicado)
 uv run sgida-train                        # entrenamiento completo: compara 5 familias y publica la ganadora
-uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db   # ver los experimentos en http://127.0.0.1:5000
+uv run --group train mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db   # ver los experimentos en http://127.0.0.1:5000
 ```
 
 `sgida-train` compara el heurístico, regresión logística, Random Forest, LightGBM y CatBoost con un split temporal (entrena 2018-2021, valida 2022, evalúa 2023), elige la de menor Brier que cumpla tamaño < 100 MB y latencia < 50 ms, y regenera `models/delay_model.joblib`, `docs/model_card.md` y `docs/img/calibration.png`. Ver `docs/features/B7-comparacion-modelos-mlflow/`.
 
-Revisa `.env` y ajusta lo que necesites (modelo de Ollama, umbral de disrupción, criterio de optimización por defecto, ruta del modelo predictivo, etc.) — ver `.env.example` para todas las variables disponibles.
+Revisa `.env` y ajusta lo que necesites (proveedor y modelo del LLM, umbral de disrupción, criterio de optimización por defecto, ruta del modelo predictivo, etc.) — ver `.env.example` para todas las variables disponibles.
 
 ### 3. Levantar el backend (API)
 
@@ -125,7 +127,7 @@ uv run sgida
 uv run pytest
 ```
 
-La suite es autónoma: no necesita Ollama ni el dataset completo. Los tests `requires_db` usan una muestra real del dataset (`tests/fixtures/flights_sample.parquet`, regenerable con `scripts/make_test_db.py`) que se carga en una DuckDB temporal, y los tests de agentes simulan el LLM y la disponibilidad de Ollama.
+La suite es autónoma: no necesita Ollama ni el dataset completo. Los tests `requires_db` usan una muestra real del dataset (`tests/fixtures/flights_sample.parquet`, regenerable con `scripts/make_test_db.py`) que se carga en una DuckDB temporal, y los tests de agentes simulan el LLM y su disponibilidad (ningún test llama a Groq ni a Ollama).
 
 Linter y cobertura, igual que en CI (`.github/workflows/ci.yml`, se ejecuta en cada push y pull request):
 

@@ -37,8 +37,11 @@ class QueryResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+    llm_provider: str
     model: str
-    db_path: str
+    # True si las consultas salen a un servicio externo (Groq): la interfaz
+    # lo avisa (evolutivo B13-proveedor-llm-configurable).
+    llm_external: bool
 
 
 class NotificationSendRequest(BaseModel):

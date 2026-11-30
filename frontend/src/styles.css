@@ -108,6 +108,16 @@ h2 {
   font-size: 1.2rem;
 }
 
+.privacy-notice {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #fff7e6;
+  border: 1px solid #f3d9a4;
+  color: #7a5a12;
+  font-size: 0.8rem;
+}
+
 .description,
 small,
 label,

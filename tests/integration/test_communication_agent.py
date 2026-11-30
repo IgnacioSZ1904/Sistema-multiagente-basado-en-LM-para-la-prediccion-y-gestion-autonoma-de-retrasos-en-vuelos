@@ -138,16 +138,17 @@ class TestCommunicationAgentDraftNotifications:
 
 
 class TestCommunicationAgentDegradedMode:
-    """Modo degradado: Ollama no disponible y sin resultados previos."""
+    """Modo degradado: LLM no disponible y sin resultados previos."""
 
-    @patch("sgida.agents.communication_agent.Settings.ollama_available", return_value=False)
-    def test_degraded_mode_without_prior_results(self, mock_ollama_available, state_fresh):
+    @patch("sgida.agents.communication_agent.unavailable_reason", return_value="Falta GROQ_API_KEY")
+    def test_degraded_mode_without_prior_results(self, mock_unavailable_reason, state_fresh):
         with patch("sgida.agents.communication_agent.get_llm") as mock_get_llm:
             result = communication_agent(_copy_state(state_fresh))
             mock_get_llm.assert_not_called()
 
         assert result["draft_notifications"] == []
-        assert "Ollama no está disponible" in result["final_response"]
+        assert "el LLM no está disponible" in result["final_response"]
+        assert "Falta GROQ_API_KEY" in result["final_response"]
 
 
 class TestCommunicationAgentErrorHandling:

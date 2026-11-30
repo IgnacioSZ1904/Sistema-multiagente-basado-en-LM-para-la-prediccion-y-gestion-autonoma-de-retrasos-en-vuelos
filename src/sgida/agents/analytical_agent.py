@@ -44,13 +44,15 @@ sustituye por un ENSAMBLAJE DETERMINISTA en código:
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Any, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from sgida.config.logging_config import get_logger
-from sgida.config.settings import Settings, get_tool_llm
+from sgida.config.llm import get_tool_llm, token_usage, unavailable_reason
+from sgida.config.settings import Settings
 from sgida.graph.state import AnalyticsResult, DelayPrediction, FlightContext, SGIDAState
 from sgida.ml.predictor import DelayPredictor
 from sgida.prompts.analytical_prompt import ANALYTICAL_REACT_SYSTEM_PROMPT
@@ -61,6 +63,7 @@ logger = get_logger("analytical_agent")
 # Caché del modelo predictivo (`sgida-train`), cargado una sola vez por
 # proceso. Ver _get_predictor().
 _DELAY_MODEL_CACHE: dict[str, Any] = {}
+_DELAY_MODEL_LOCK = threading.Lock()
 
 # Máximo de turnos ReAct (llamadas al LLM) dentro de este agente. Un turno
 # puede incluir varias tool_calls en paralelo. Distinto de
@@ -118,8 +121,9 @@ def _invoke_with_retry(llm_with_tools: Any, messages: list, turn: int) -> AIMess
         else:
             elapsed_ms = (time.perf_counter() - start) * 1000
             logger.info(
-                "Llamada LLM (bind_tools, turno %d/%d, intento %d/%d) -> OK en %.0f ms",
+                "Llamada LLM (bind_tools, turno %d/%d, intento %d/%d) -> OK en %.0f ms%s",
                 turn + 1, _MAX_REACT_TURNS, attempt, _LLM_INVOKE_MAX_ATTEMPTS, elapsed_ms,
+                token_usage(response),
             )
             return response
 
@@ -388,9 +392,19 @@ def _get_predictor() -> Optional[DelayPredictor]:
     la inferencia viven en `sgida.ml` (evolutivo B7), compartidas con el
     entrenamiento.
     """
-    if "predictor" not in _DELAY_MODEL_CACHE:
-        _DELAY_MODEL_CACHE["predictor"] = DelayPredictor.load(Settings.DELAY_MODEL_PATH)
-    return _DELAY_MODEL_CACHE["predictor"]
+    with _DELAY_MODEL_LOCK:  # dos consultas a la vez no cargan el modelo dos veces
+        if "predictor" not in _DELAY_MODEL_CACHE:
+            _DELAY_MODEL_CACHE["predictor"] = DelayPredictor.load(Settings.DELAY_MODEL_PATH)
+        return _DELAY_MODEL_CACHE["predictor"]
+
+
+def preload_delay_model() -> None:
+    """
+    Carga el modelo en un hilo aparte al arrancar la API o la CLI. La
+    primera carga tarda segundos (importar CatBoost y leer el artefacto),
+    y sin esto la pagaba la primera consulta (B13: 19 s en Windows).
+    """
+    threading.Thread(target=_get_predictor, name="preload-delay-model", daemon=True).start()
 
 
 def _derive_delay_prediction(
@@ -448,11 +462,13 @@ def analytical_agent(state: SGIDAState) -> dict:
     En caso de error, escribe en `error` en lugar de lanzar excepción,
     permitiendo que el supervisor redirija al agente de comunicación.
     """
-    if not Settings.ollama_available() and not state.get("error"):
+    reason = unavailable_reason()
+    if reason and not state.get("error"):
         return {
             "analytics_result": AnalyticsResult(tools_used=[]),
             "messages": [
-                AIMessage(content="[analytical_agent] Ollama no disponible; modo degradado, sin consultas realizadas.")
+                AIMessage(content=f"[analytical_agent] LLM no disponible ({reason}); modo degradado, "
+                                  "sin consultas realizadas.")
             ],
         }
 

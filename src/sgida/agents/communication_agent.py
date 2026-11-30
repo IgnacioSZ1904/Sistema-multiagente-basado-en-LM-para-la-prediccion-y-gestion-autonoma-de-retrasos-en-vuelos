@@ -30,7 +30,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from sgida.config.logging_config import get_logger
-from sgida.config.settings import Settings, get_llm
+from sgida.config.llm import get_llm, invoke_structured, unavailable_reason
 from sgida.graph.state import SGIDAState
 from sgida.prompts.communication_prompt import COMMUNICATION_SYSTEM_PROMPT
 
@@ -102,7 +102,8 @@ def communication_agent(state: SGIDAState) -> dict:
     operador sin respuesta: si algo falla, se devuelve un mensaje de
     fallback genérico en lugar de propagar el error sin texto visible.
     """
-    if not Settings.ollama_available() and not any(
+    reason = unavailable_reason()
+    if reason and not any(
         [
             state.get("analytics_result"),
             state.get("delay_prediction"),
@@ -110,7 +111,7 @@ def communication_agent(state: SGIDAState) -> dict:
             state.get("error"),
         ]
     ):
-        final_text = "Sistema en modo degradado: Ollama no está disponible. Revisa la configuración del modelo local o copia .env.example a .env antes de lanzar consultas complejas."
+        final_text = f"Sistema en modo degradado: el LLM no está disponible. {reason}"
         return {
             "final_response": final_text,
             "draft_notifications": [],
@@ -122,9 +123,7 @@ def communication_agent(state: SGIDAState) -> dict:
 
     start = time.perf_counter()
     try:
-        structured_llm = get_llm().with_structured_output(CommunicationOutput)
-
-        result = structured_llm.invoke([
+        result, tokens = invoke_structured(get_llm(), CommunicationOutput, [
             SystemMessage(content=COMMUNICATION_SYSTEM_PROMPT),
             HumanMessage(content=_build_context_block(state)),
         ])
@@ -138,7 +137,7 @@ def communication_agent(state: SGIDAState) -> dict:
         draft_notifications = [draft.model_dump() for draft in result.draft_notifications]
 
         elapsed_ms = (time.perf_counter() - start) * 1000
-        logger.info("Llamada LLM (with_structured_output) -> OK en %.0f ms", elapsed_ms)
+        logger.info("Llamada LLM (with_structured_output) -> OK en %.0f ms%s", elapsed_ms, tokens)
 
     except Exception as exc:  # noqa: BLE001
         elapsed_ms = (time.perf_counter() - start) * 1000

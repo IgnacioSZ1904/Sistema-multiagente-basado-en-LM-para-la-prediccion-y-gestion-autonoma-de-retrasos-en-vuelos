@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { API_BASE_URL } from './api'
 import { ChatPanel } from './components/ChatPanel'
 import { ConversationList } from './components/ConversationList'
 import { DashboardPanel } from './components/DashboardPanel'
@@ -24,6 +25,15 @@ export function App() {
   const [activeTab, setActiveTab] = useState('chat')
   const [conversationId, setConversationId] = useState(readStoredConversation)
   const [historyVersion, setHistoryVersion] = useState(0)
+  const [llmInfo, setLlmInfo] = useState(null)
+
+  // Proveedor y modelo del LLM (evolutivo B13-proveedor-llm-configurable).
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/health`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then(setLlmInfo)
+      .catch(() => setLlmInfo(null))
+  }, [])
 
   function changeConversation(id) {
     setConversationId(id)
@@ -42,8 +52,16 @@ export function App() {
           <p className="eyebrow">SGIDA</p>
           <h1>Gestión autónoma de retrasos aéreos</h1>
           <p className="description">
-            Backend multiagente con Ollama local y panel React para operadores.
+            Backend multiagente
+            {llmInfo?.model ? ` (${llmInfo.model} vía ${llmInfo.llm_provider === 'groq' ? 'Groq' : 'Ollama local'})` : ''}
+            {' '}y panel React para operadores.
           </p>
+          {llmInfo?.llm_external && (
+            <p className="privacy-notice" role="note">
+              Las consultas se procesan con Groq, un servicio externo. Para uso 100 % local,
+              configura <code>LLM_PROVIDER=ollama</code> en el backend.
+            </p>
+          )}
         </section>
 
         <nav className="tabs">

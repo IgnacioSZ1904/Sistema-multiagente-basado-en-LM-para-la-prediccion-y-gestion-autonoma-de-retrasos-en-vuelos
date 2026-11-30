@@ -264,11 +264,11 @@ class TestDisruptionAgentErrorHandling:
 
 
 class TestDisruptionAgentDegradedMode:
-    """Modo degradado: Ollama no disponible."""
+    """Modo degradado: LLM no disponible."""
 
-    @patch("sgida.agents.disruption_agent.Settings.ollama_available", return_value=False)
+    @patch("sgida.agents.disruption_agent.unavailable_reason", return_value="Falta GROQ_API_KEY")
     def test_degraded_mode_returns_minimal_proposal_without_calling_llm(
-        self, mock_ollama_available, state_with_disruption_prediction
+        self, mock_unavailable_reason, state_with_disruption_prediction
     ):
         with patch("sgida.agents.disruption_agent.get_llm") as mock_get_llm:
             result = disruption_agent(_copy_state(state_with_disruption_prediction))

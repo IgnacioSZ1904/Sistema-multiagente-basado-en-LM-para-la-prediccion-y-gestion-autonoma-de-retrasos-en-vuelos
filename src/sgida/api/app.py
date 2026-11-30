@@ -12,7 +12,9 @@ from sgida.api.routes.flight_routes import router as flight_routes_router
 from sgida.api.routes.health import router as health_router
 from sgida.api.routes.notifications import router as notifications_router
 from sgida.api.routes.query import router as query_router
+from sgida.agents.analytical_agent import preload_delay_model
 from sgida.api.services import conversation_store
+from sgida.config import llm
 from sgida.config.logging_config import get_logger
 from sgida.config.settings import Settings
 
@@ -26,6 +28,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     Las consultas que quedaron 'running' de una ejecución anterior ya no
     tienen hilo que las termine: se marcan como interrumpidas.
     """
+    reason = llm.unavailable_reason()
+    if reason:
+        # Error claro al arrancar (B13, P3-a): la API arranca igualmente y
+        # las consultas van en modo degradado hasta que se corrija.
+        logger.error("LLM no disponible: %s", reason)
+    preload_delay_model()
     interrupted = conversation_store.mark_interrupted_running()
     if interrupted:
         logger.warning("%d consulta(s) en curso se marcaron como interrumpidas", interrupted)
