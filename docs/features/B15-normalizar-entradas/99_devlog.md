@@ -90,3 +90,10 @@ El código de B10 no tiene `--dataset`. Para medirlo sin la normalización hay q
 ### Verificación (nube)
 - pytest: 529 passed y 1 fallo ajeno (`test_openapi_contract`, por la falta de `frontend/` en la nube). ruff: OK.
 - Pendiente en tu PC: pytest completo (con `frontend/`) después de generar `airports_iata.csv`.
+
+## 01-12-2026 · Lookup IATA generado (PC de Ignacio)
+- El primer intento falló porque BTS sirve el CSV en Windows-1252 (byte 0xCD = «Í»). Se añadió `decode_lookup` (UTF-8 y, si falla, cp1252) con su test.
+- Resultado: 6.945 aeropuertos en BTS, de los que se conservan **653 códigos que cubren 381 de las 382 ciudades** de la BD.
+- La única que falta es `CONCORD, NC`, que es una variante en mayúsculas de `Concord, NC` (JQF y USA) que trae el propio dataset. Su impacto es despreciable, pero los vuelos guardados con esa grafía no se encuentran al consultar «Concord, NC». Se anota como dato sucio para un posible B de limpieza de datos.
+- Los 17 códigos IATA de `evals/dataset_formatos.jsonl` se traducen a la ciudad esperada (comprobado contra el CSV generado).
+- pytest en el PC: 546 passed. ruff: OK.

@@ -38,3 +38,10 @@ def test_filter_to_db_y_escritura(tmp_path):
         rows = list(csv.DictReader(fh))
     assert rows[0] == {"iata": "DAL", "city": "Dallas, TX"}
     assert len(rows) == 3
+
+
+def test_decode_lookup_acepta_utf8_y_windows_1252():
+    assert lookup.decode_lookup("\ufeffCode".encode("utf-8")) == "Code"
+    latin = '"SIG","San Juan, PR: Fernando Luis Rib\xe1s Dominicci"'.encode("cp1252")
+    assert "Rib\xe1s" in lookup.decode_lookup(latin)
+    assert lookup.decode_lookup(b"\xcd") == "\xcd"

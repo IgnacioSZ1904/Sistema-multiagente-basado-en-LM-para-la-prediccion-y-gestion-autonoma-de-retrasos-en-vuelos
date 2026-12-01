@@ -21,6 +21,10 @@ from sgida.evaluation.scoring import FLIGHT_FIELDS
 
 EVALS_DIR = PROJECT_ROOT / "evals"
 DATASET_PATH = EVALS_DIR / "dataset.jsonl"
+# Casos de formatos «reales» (IATA, nombres comerciales, «11 PM»…) del
+# evolutivo B15-normalizar-entradas. Fichero aparte para no alterar el
+# dataset de B10 y poder comparar antes/después sobre los mismos 50 casos.
+FORMATS_PATH = EVALS_DIR / "dataset_formatos.jsonl"
 GOLD_PATH = EVALS_DIR / "gold.json"
 
 # Reparto acordado en el análisis (P2a).
@@ -36,7 +40,11 @@ BLOCK_SIZES = {
 # (get_flight_historical_stats exige los 5 campos, así que llamarla
 # obligaría a inventar los que faltan). Su `flight_context` esperado
 # guarda solo los campos que da la consulta, para detectar inventos.
-FLIGHT_BLOCKS = {"vuelo_completo", "redaccion"}
+FLIGHT_BLOCKS = {"vuelo_completo", "redaccion", "formatos"}
+# Bloques de datasets adicionales: no entran en el reparto de BLOCK_SIZES.
+EXTRA_BLOCKS = {"formatos"}
+# Datasets que acepta `sgida-eval run --dataset`: ruta y si se valida el reparto.
+DATASETS = {"main": (DATASET_PATH, True), "formatos": (FORMATS_PATH, False)}
 
 _FIELD_TYPES = {"origin": str, "destination": str, "airline": str, "month": int, "scheduled_dep": int}
 
@@ -56,7 +64,7 @@ def validate_case(case: dict[str, Any]) -> list[str]:
         return errors
 
     block, expected = case["block"], case["expected"]
-    if block not in BLOCK_SIZES:
+    if block not in BLOCK_SIZES and block not in EXTRA_BLOCKS:
         errors.append(f"{cid}: bloque desconocido '{block}'")
     if not isinstance(case.get("full", False), bool):
         errors.append(f"{cid}: 'full' debe ser true/false")
@@ -122,3 +130,21 @@ def load_gold(path: Path = GOLD_PATH) -> dict[str, bool]:
 def save_gold(gold: dict[str, bool], path: Path = GOLD_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(gold, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def load_named(name: str) -> list[dict[str, Any]]:
+    """Carga uno de los datasets de DATASETS por nombre."""
+    path, check_sizes = DATASETS[name]
+    return load_dataset(path, check_sizes)
+
+
+def load_all_cases() -> list[dict[str, Any]]:
+    """Todos los casos: el dataset principal y los adicionales que existan."""
+    cases = load_dataset()
+    for name, (path, _) in DATASETS.items():
+        if name != "main" and path.exists():
+            cases += load_named(name)
+    errors = validate_dataset(cases, check_sizes=False)
+    if errors:
+        raise DatasetError("Datasets no válidos en conjunto:\n  " + "\n  ".join(errors))
+    return cases

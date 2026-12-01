@@ -39,6 +39,14 @@ from sgida.tools.catalog import IATA_CSV_PATH
 BTS_URL = "https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_NVecbeg"
 
 
+def decode_lookup(raw: bytes) -> str:
+    """BTS sirve el CSV en UTF-8 o en Windows-1252 (p. ej. «Í» = 0xCD) según el fichero."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
 def parse_lookup(text: str) -> dict[str, str]:
     """`"DFW","Dallas/Fort Worth, TX: Dallas/…"` → {"DFW": "Dallas/Fort Worth, TX"}."""
     out: dict[str, str] = {}
@@ -70,11 +78,11 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.input:
-        text = args.input.read_text(encoding="utf-8-sig")
+        text = decode_lookup(args.input.read_bytes())
     else:
         try:
             with urllib.request.urlopen(BTS_URL, timeout=60) as resp:  # noqa: S310 (URL fija)
-                text = resp.read().decode("utf-8-sig")
+                text = decode_lookup(resp.read())
         except OSError as exc:
             sys.exit(f"No se pudo descargar {BTS_URL}: {exc}\nDescárgalo a mano y usa --input.")
 

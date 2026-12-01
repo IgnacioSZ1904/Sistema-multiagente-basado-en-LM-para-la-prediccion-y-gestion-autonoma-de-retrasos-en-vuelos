@@ -45,3 +45,17 @@ def test_write_report_keeps_conclusions(tmp_path):
     final = path.read_text(encoding="utf-8")
     assert "# Tabla v2" in final and "El 120b gana." in final and "Tabla v1" not in final
     assert final.count(MARKER) == 1
+
+
+def test_report_separa_runs_con_tag_y_muestra_bloque_formatos(tmp_path):
+    runs = tmp_path / "runs"
+    cases = CASES + [{"id": "fo-01", "block": "formatos", "query": "q",
+                      "expected": {"flight_specific": True, "flight_context": FC}}]
+    _write_run(runs, "qwen3-1.7b_extraction.jsonl", [_record(month=6)])
+    _write_run(runs, "qwen3-1.7b@b15_extraction.jsonl", [_record()])
+    _write_run(runs, "qwen3-1.7b@b15-formatos_extraction.jsonl", [{**_record(), "id": "fo-01"}])
+    report = build_report(cases, {}, runs)
+    assert "| qwen3-1.7b | extraction | 1 | 0 %" in report
+    assert "| qwen3-1.7b@b15 | extraction | 1 | 100 %" in report
+    assert "| formatos |" in report
+    assert "| qwen3-1.7b@b15-formatos | extraction |" in report
