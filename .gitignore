@@ -33,3 +33,7 @@ CLAUDE.md
 
 docs/memoria/*
 frontend/dist/
+
+# Eval set (B10)
+evals/runs/
+evals/candidates.jsonl

@@ -107,3 +107,7 @@ Lo que aporta:
 ## 6. Nota para B11
 
 El supervisor es determinista. B10 mide lo que necesitaría un supervisor con LLM, que es la calidad de extracción y de ruta de cada modelo. Si un modelo saca, por ejemplo, ≥ 95 % de extracción con latencia baja, B11 tendrá datos para justificarse. Si no, se descarta con argumentos.
+
+## 7. Decisiones de Ignacio (30-11-2026)
+
+**1b, 2a, 3b, 5a, 6a, 7a.** P4 queda modificada: se comparan **2 modelos de Groq y `qwen3:1.7b` local**, que ya es viable tras B14 (unos 2,8 min por consulta completa).

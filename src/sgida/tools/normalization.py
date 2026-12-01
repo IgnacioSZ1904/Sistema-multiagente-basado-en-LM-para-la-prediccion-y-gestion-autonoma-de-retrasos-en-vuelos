@@ -1,0 +1,291 @@
+"""
+src/sgida/tools/normalization.py
+================================
+Normalización y validación de los argumentos que el LLM pasa a las tools
+de vuelo (evolutivo B15-normalizar-entradas).
+
+El LLM entiende «Southwest», «DFW» o «13:00»; la BD necesita «WN»,
+«Dallas/Fort Worth, TX» y 1300. Estas funciones traducen lo primero a lo
+segundo de forma determinista. Cuando un valor no se puede resolver sin
+adivinar (no existe, o encaja con varias opciones) lanzan
+`NormalizationError` con sugerencias, que el agente devuelve al LLM para
+que corrija el argumento (decisión P2A). Nunca eligen por su cuenta entre
+varias opciones.
+
+Las funciones son puras: los catálogos se pueden inyectar (tests) y, si
+no, se leen de `sgida.tools.catalog`.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+import unicodedata
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from sgida.tools import catalog
+
+
+class NormalizationError(ValueError):
+    """Argumento de tool que no se puede normalizar sin adivinar."""
+
+    def __init__(self, field: str, value: Any, reason: str, suggestions: Iterable[str] = ()):
+        self.field = field
+        self.value = value
+        self.reason = reason
+        self.suggestions = list(suggestions)
+        msg = f"{field}={value!r}: {reason}"
+        if self.suggestions:
+            msg += " Opciones válidas: " + "; ".join(self.suggestions) + "."
+        super().__init__(msg)
+
+
+def _key(text: str) -> str:
+    """Clave de comparación: sin tildes, minúsculas, sin comas y espacios simples."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = text.casefold().replace(",", " ")
+    text = re.sub(r"\s*/\s*", "/", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+# ---------------------------------------------------------------------------
+# Aerolínea
+# ---------------------------------------------------------------------------
+
+def normalize_airline(value: Any, valid: Iterable[str] | None = None) -> str:
+    """
+    Devuelve el código de aerolínea de la BD (`Marketing_Airline_Network`).
+
+    Acepta el código («wn»), el nombre comercial («Southwest Airlines») o
+    un alias erróneo inequívoco («SW»). Rechaza lo demás con sugerencias.
+    """
+    valid_codes = frozenset(valid) if valid is not None else catalog.valid_airlines()
+    options = [f"{c} ({catalog.AIRLINE_DISPLAY_NAMES.get(c, c)})" for c in sorted(valid_codes)]
+
+    if not isinstance(value, str) or not value.strip():
+        raise NormalizationError("airline", value, "falta la aerolínea.", options)
+
+    raw = value.strip()
+    code = raw.upper()
+    if code in valid_codes:
+        return code
+    if code in catalog.AIRLINE_WRONG_CODES and catalog.AIRLINE_WRONG_CODES[code] in valid_codes:
+        return catalog.AIRLINE_WRONG_CODES[code]
+
+    key = _key(raw).replace(".", "")
+    for suffix in (" inc", " co", " corp"):
+        if key.endswith(suffix):
+            key = key[: -len(suffix)].strip()
+    alias = catalog.AIRLINE_ALIASES.get(key)
+    if alias and alias in valid_codes:
+        return alias
+
+    close = difflib.get_close_matches(key, catalog.AIRLINE_ALIASES, n=1, cutoff=0.75)
+    hint = ""
+    if close and catalog.AIRLINE_ALIASES[close[0]] in valid_codes:
+        c = catalog.AIRLINE_ALIASES[close[0]]
+        hint = f" ¿Quisiste decir {c} ({catalog.AIRLINE_DISPLAY_NAMES.get(c, c)})?"
+    raise NormalizationError(
+        "airline", value, f"no es un código ni un nombre de aerolínea del dataset.{hint}", options
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ciudad (origen / destino)
+# ---------------------------------------------------------------------------
+
+def normalize_city(
+    value: Any,
+    field: str = "origin",
+    cities: Iterable[str] | None = None,
+    iata: Mapping[str, str] | None = None,
+) -> str:
+    """
+    Devuelve la ciudad en el formato de la BD («Dallas/Fort Worth, TX»).
+
+    Orden de búsqueda:
+      1. Coincidencia exacta (sin distinguir mayúsculas, tildes ni comas).
+      2. Código IATA de 3 letras («DFW»).
+      3. Nombre sin estado («Fort Lauderdale»), comparando con cada parte
+         del nombre antes de la coma (también las separadas por «/»).
+    Si hay varias coincidencias («Dallas») o ninguna, lanza
+    `NormalizationError` con las opciones; nunca elige una.
+    """
+    city_list = tuple(cities) if cities is not None else catalog.valid_cities()
+    iata_map = iata if iata is not None else catalog.iata_to_city()
+
+    if not isinstance(value, str) or not value.strip():
+        raise NormalizationError(field, value, "falta la ciudad.")
+
+    raw = value.strip()
+    key = _key(raw)
+    by_key = {_key(c): c for c in city_list}
+
+    # 1. Exacta
+    if key in by_key:
+        return by_key[key]
+
+    # 2. IATA
+    if re.fullmatch(r"[A-Za-z]{3}", raw):
+        city = iata_map.get(raw.upper())
+        if city and _key(city) in by_key:
+            return by_key[_key(city)]
+        if city:
+            raise NormalizationError(field, value, f"el aeropuerto {raw.upper()} ({city}) no está en el dataset.")
+
+    # 3. Nombre sin estado
+    matches = [
+        c for c in city_list
+        if key in {_key(part) for part in c.split(",")[0].split("/")}
+        or key == _key(c.split(",")[0])
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise NormalizationError(field, value, "es ambigua; elige una ciudad exacta.", sorted(matches))
+
+    close = difflib.get_close_matches(key, list(by_key), n=3, cutoff=0.75)
+    raise NormalizationError(
+        field, value,
+        "no es una ciudad del dataset (formato «Ciudad, ST» o código IATA).",
+        [by_key[k] for k in close],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Mes
+# ---------------------------------------------------------------------------
+
+_MONTHS: dict[str, int] = {}
+for _n, _names in enumerate(
+    [
+        ("enero", "ene", "january", "jan"),
+        ("febrero", "feb", "february"),
+        ("marzo", "mar", "march"),
+        ("abril", "abr", "april", "apr"),
+        ("mayo", "may"),
+        ("junio", "jun", "june"),
+        ("julio", "jul", "july"),
+        ("agosto", "ago", "august", "aug"),
+        ("septiembre", "setiembre", "sep", "sept", "september"),
+        ("octubre", "oct", "october"),
+        ("noviembre", "nov", "november"),
+        ("diciembre", "dic", "december", "dec"),
+    ],
+    start=1,
+):
+    for _name in _names:
+        _MONTHS[_name] = _n
+
+MONTH_NAMES: frozenset[str] = frozenset(_MONTHS)
+
+
+def parse_month(value: Any) -> int:
+    """Devuelve el mes (1-12). Acepta 7, "07", "julio", "July", "jul"."""
+    if isinstance(value, bool):
+        raise NormalizationError("month", value, "debe ser un mes entre 1 y 12.")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, str):
+        text = _key(value).rstrip(".")
+        if text.isdigit():
+            value = int(text)
+        elif text in _MONTHS:
+            return _MONTHS[text]
+    if isinstance(value, int) and 1 <= value <= 12:
+        return value
+    raise NormalizationError(
+        "month", value, "debe ser un mes entre 1 y 12; si la consulta no lo da, omítelo."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Hora de salida
+# ---------------------------------------------------------------------------
+
+_AMPM = r"(a\.?\s?m\.?|p\.?\s?m\.?)"
+_DAYPART = r"de la (manana|tarde|noche|madrugada)"
+
+
+def _apply_ampm(hour: int, marker: str) -> int:
+    marker = marker.replace(".", "").replace(" ", "")
+    if not 1 <= hour <= 12:
+        raise ValueError
+    if marker == "am":
+        return 0 if hour == 12 else hour
+    return 12 if hour == 12 else hour + 12
+
+
+def _apply_daypart(hour: int, part: str) -> int:
+    if hour > 12:
+        return hour
+    if part == "tarde":
+        return hour if hour == 12 else hour + 12
+    if part == "noche":
+        if hour == 12:
+            return 0
+        return hour + 12 if hour >= 6 else hour
+    return hour  # mañana / madrugada
+
+
+def parse_time(value: Any) -> int:
+    """
+    Devuelve la hora en formato HHMM de la BD (13:00 → 1300).
+
+    Acepta "13:00", "13.00", "13h", "1300", "0705", "1:30 PM", "11 PM",
+    "6 de la tarde", "a las 7", "mediodía", y enteros: 0-23 se leen como
+    hora en punto (los LLM escriben 5 por las 05:00); 24-2359 como HHMM.
+    """
+    error = NormalizationError(
+        "scheduled_dep", value,
+        "hora no válida; usa el formato \"HH:MM\" (p. ej. \"13:00\"); si la consulta no la da, omítela.",
+    )
+    if isinstance(value, bool):
+        raise error
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+
+    hour: int
+    minute = 0
+    try:
+        if isinstance(value, int):
+            if 0 <= value <= 23:
+                hour = value
+            else:
+                hour, minute = divmod(value, 100)
+        elif isinstance(value, str):
+            text = _key(value)
+            text = re.sub(r"^(a )?las? ", "", text).replace("hrs", "h").strip()
+            if text in ("mediodia", "12 del mediodia"):
+                return 1200
+            if text == "medianoche":
+                return 0
+            if m := re.fullmatch(rf"(\d{{1,2}})(?:[:.h](\d{{2}}))?\s*{_AMPM}", text):
+                hour = _apply_ampm(int(m.group(1)), m.group(3))
+                minute = int(m.group(2) or 0)
+            elif m := re.fullmatch(rf"(\d{{1,2}})(?:[:.h](\d{{2}}))?\s*(?:h\s*)?{_DAYPART}", text):
+                hour = _apply_daypart(int(m.group(1)), m.group(3))
+                minute = int(m.group(2) or 0)
+            elif m := re.fullmatch(r"(\d{1,2})[:.h](\d{2})(?:\s*h)?", text):
+                hour, minute = int(m.group(1)), int(m.group(2))
+            elif m := re.fullmatch(r"(\d{1,2})\s*h?", text):
+                hour = int(m.group(1))
+            elif m := re.fullmatch(r"(\d{3,4})", text):
+                hour, minute = divmod(int(m.group(1)), 100)
+            else:
+                raise error
+        else:
+            raise error
+    except ValueError:
+        raise error from None
+
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise error
+    return hour * 100 + minute
+
+
+def format_hhmm(hhmm: int) -> str:
+    """1300 → "13:00"."""
+    return f"{hhmm // 100:02d}:{hhmm % 100:02d}"

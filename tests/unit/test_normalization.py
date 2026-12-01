@@ -1,0 +1,167 @@
+"""
+tests/unit/test_normalization.py
+================================
+Normalizadores de argumentos de tools (evolutivo B15-normalizar-entradas).
+
+Los catálogos se inyectan para que los tests sean puros. Los casos
+«reales» son los errores observados en los runs de B10 (gpt-oss-20b y
+qwen3:1.7b): SW, JB, JL, AM, FR, DFW, FLL, Dallas, 130, 5, 23, 180, 120, 0.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from sgida.tools.normalization import (
+    NormalizationError,
+    format_hhmm,
+    normalize_airline,
+    normalize_city,
+    parse_month,
+    parse_time,
+)
+
+AIRLINES = {"AA", "AS", "B6", "DL", "F9", "G4", "HA", "NK", "UA", "WN"}
+CITIES = [
+    "Dallas, TX", "Dallas/Fort Worth, TX", "Fort Lauderdale, FL", "Chicago, IL",
+    "New York, NY", "Newark, NJ", "San Juan, PR", "Miami, FL", "Denver, CO",
+    "Columbus, OH", "Columbus, GA", "Long Beach, CA",
+]
+IATA = {
+    "DFW": "Dallas/Fort Worth, TX", "DAL": "Dallas, TX", "FLL": "Fort Lauderdale, FL",
+    "ORD": "Chicago, IL", "MDW": "Chicago, IL", "SJU": "San Juan, PR", "MIA": "Miami, FL",
+    "BGR": "Bangor, ME",
+}
+
+
+# --------------------------------------------------------------------------- aerolínea
+
+@pytest.mark.parametrize("value, expected", [
+    ("WN", "WN"), ("wn", "WN"), (" ua ", "UA"),
+    ("Southwest", "WN"), ("Southwest Airlines", "WN"), ("JetBlue Airways", "B6"),
+    ("jet blue", "B6"), ("Delta Air Lines Inc.", "DL"), ("american airlines", "AA"),
+    # Alias erróneos inequívocos (P3B), vistos en B10
+    ("SW", "WN"), ("JB", "B6"), ("FR", "F9"),
+])
+def test_normalize_airline_ok(value, expected):
+    assert normalize_airline(value, AIRLINES) == expected
+
+
+@pytest.mark.parametrize("value", ["AM", "JL", "XX", "Ryanair", "", None, 7])
+def test_normalize_airline_rechaza_sin_adivinar(value):
+    with pytest.raises(NormalizationError) as exc:
+        normalize_airline(value, AIRLINES)
+    assert exc.value.field == "airline"
+    assert "WN (Southwest Airlines)" in exc.value.suggestions
+
+
+def test_normalize_airline_sugiere_la_mas_parecida():
+    with pytest.raises(NormalizationError, match=r"¿Quisiste decir AA"):
+        normalize_airline("Amercan Airlines", AIRLINES)
+
+
+def test_normalize_airline_alias_fuera_de_la_bd():
+    # Si el dataset no tuviera WN, el alias SW tampoco debe valer.
+    with pytest.raises(NormalizationError):
+        normalize_airline("SW", AIRLINES - {"WN"})
+
+
+# --------------------------------------------------------------------------- ciudad
+
+@pytest.mark.parametrize("value, expected", [
+    ("Dallas/Fort Worth, TX", "Dallas/Fort Worth, TX"),
+    ("dallas/fort worth, tx", "Dallas/Fort Worth, TX"),
+    ("Dallas / Fort Worth TX", "Dallas/Fort Worth, TX"),
+    ("Dallas, TX", "Dallas, TX"),          # existe (Love Field): es válida
+    ("DFW", "Dallas/Fort Worth, TX"), ("fll", "Fort Lauderdale, FL"),
+    ("ORD", "Chicago, IL"), ("MDW", "Chicago, IL"), ("SJU", "San Juan, PR"),
+    ("Fort Lauderdale", "Fort Lauderdale, FL"), ("Fort Worth", "Dallas/Fort Worth, TX"),
+    ("Chicago", "Chicago, IL"), ("Nueva York", None),
+])
+def test_normalize_city(value, expected):
+    if expected is None:
+        with pytest.raises(NormalizationError):
+            normalize_city(value, cities=CITIES, iata=IATA)
+    else:
+        assert normalize_city(value, cities=CITIES, iata=IATA) == expected
+
+
+def test_normalize_city_ambigua_no_elige():
+    with pytest.raises(NormalizationError) as exc:
+        normalize_city("Dallas", cities=CITIES, iata=IATA)
+    assert exc.value.suggestions == ["Dallas, TX", "Dallas/Fort Worth, TX"]
+
+    with pytest.raises(NormalizationError) as exc:
+        normalize_city("Columbus", cities=CITIES, iata=IATA)
+    assert exc.value.suggestions == ["Columbus, GA", "Columbus, OH"]
+
+
+def test_normalize_city_sugiere_parecidas():
+    with pytest.raises(NormalizationError) as exc:
+        normalize_city("Fort Lauderdal, FL", field="destination", cities=CITIES, iata=IATA)
+    assert exc.value.field == "destination"
+    assert "Fort Lauderdale, FL" in exc.value.suggestions
+
+
+def test_normalize_city_iata_fuera_del_dataset():
+    with pytest.raises(NormalizationError, match="BGR"):
+        normalize_city("BGR", cities=CITIES, iata=IATA)
+
+
+def test_normalize_city_sin_csv_iata():
+    with pytest.raises(NormalizationError):
+        normalize_city("DFW", cities=CITIES, iata={})
+
+
+@pytest.mark.parametrize("value", ["", "   ", None, 12])
+def test_normalize_city_vacia(value):
+    with pytest.raises(NormalizationError):
+        normalize_city(value, cities=CITIES, iata=IATA)
+
+
+# --------------------------------------------------------------------------- mes
+
+@pytest.mark.parametrize("value, expected", [
+    (7, 7), ("07", 7), ("7", 7), (12.0, 12), ("julio", 7), ("Julio", 7), ("July", 7),
+    ("jul", 7), ("ago", 8), ("Sept.", 9), ("diciembre", 12), ("febrero", 2),
+])
+def test_parse_month_ok(value, expected):
+    assert parse_month(value) == expected
+
+
+@pytest.mark.parametrize("value", [0, 13, -1, "0", "verano", None, True, 7.5])
+def test_parse_month_rechaza(value):
+    with pytest.raises(NormalizationError):
+        parse_month(value)
+
+
+# --------------------------------------------------------------------------- hora
+
+@pytest.mark.parametrize("value, expected", [
+    ("13:00", 1300), ("05:00", 500), ("5:00", 500), ("23:00", 2300), ("00:00", 0),
+    ("13.30", 1330), ("13h", 1300), ("13 h", 1300), ("13h30", 1330),
+    ("1300", 1300), ("0705", 705), ("830", 830),
+    ("1:30 PM", 1330), ("11 PM", 2300), ("8:00 PM", 2000), ("2 PM", 1400),
+    ("7 a.m.", 700), ("12 AM", 0), ("12 PM", 1200),
+    ("6 de la tarde", 1800), ("7 de la mañana", 700), ("10 de la noche", 2200),
+    ("a las 7", 700), ("las 20:00", 2000), ("mediodía", 1200),
+    # Enteros: 0-23 = hora en punto (B10: 5 → 05:00, 23 → 23:00); el resto HHMM.
+    (5, 500), (23, 2300), (0, 0), (1300, 1300), (130, 130), (2359, 2359),
+])
+def test_parse_time_ok(value, expected):
+    assert parse_time(value) == expected
+
+
+@pytest.mark.parametrize("value", [
+    "25:00", "13:75", "13 PM", "0 AM", "por la tarde", "", 2400, 1375, -5, None, True,
+])
+def test_parse_time_rechaza(value):
+    with pytest.raises(NormalizationError) as exc:
+        parse_time(value)
+    assert exc.value.field == "scheduled_dep"
+
+
+def test_format_hhmm():
+    assert format_hhmm(500) == "05:00"
+    assert format_hhmm(1330) == "13:30"
+    assert format_hhmm(0) == "00:00"

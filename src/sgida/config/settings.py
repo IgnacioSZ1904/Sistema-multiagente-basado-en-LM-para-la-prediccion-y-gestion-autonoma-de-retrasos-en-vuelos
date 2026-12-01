@@ -77,6 +77,11 @@ class Settings:
     # red, con espera entre intentos. El plan gratuito permite 8.000
     # tokens/minuto: dos consultas seguidas pueden chocar con él.
     GROQ_MAX_RETRIES: int = int(os.getenv("GROQ_MAX_RETRIES", "3"))
+    # Esfuerzo de razonamiento de los modelos gpt-oss ("low" | "medium" |
+    # "high"; vacío = el del modelo). Su razonamiento cuenta dentro de
+    # max_tokens: con el de serie, el agente analítico se quedaba sin tokens
+    # antes de terminar la llamada a la tool (evolutivo B10-evaluacion-llm).
+    GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "low").strip().lower()
     # Timeout por llamada (evolutivo B14-qwen-local-cpu). Groq responde en
     # 1-3 s, así que 20 s detecta un cuelgue pronto. `LLM_REQUEST_TIMEOUT`
     # era el nombre anterior (común a los dos proveedores) y se sigue
@@ -114,7 +119,10 @@ class Settings:
     # LLM_MAX_TOKENS (que sí necesitan communication_agent/disruption_agent
     # para redactar su narrativa). Esto acota el peor caso de latencia de
     # decodificación en CPU sin tocar el límite de los otros agentes.
-    LLM_MAX_TOKENS_TOOLS: int = int(os.getenv("LLM_MAX_TOKENS_TOOLS", "256"))
+    # B10: 256 → 1024. Con gpt-oss el razonamiento cuenta dentro del límite
+    # y 256 cortaba el JSON de la tool_call en la mitad de los casos. Los
+    # modelos sin razonamiento paran solos mucho antes, así que no les cuesta nada.
+    LLM_MAX_TOKENS_TOOLS: int = int(os.getenv("LLM_MAX_TOKENS_TOOLS", "1024"))
     LLM_CONNECT_TIMEOUT: float = float(os.getenv("LLM_CONNECT_TIMEOUT", "10"))
     # Cuanto tiempo mantiene Ollama el modelo cargado en memoria entre
     # llamadas (formato Ollama: "30m", "1h", etc.). Sin esto, Ollama usa su

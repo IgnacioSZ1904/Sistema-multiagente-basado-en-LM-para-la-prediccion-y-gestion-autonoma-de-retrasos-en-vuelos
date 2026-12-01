@@ -60,6 +60,19 @@ class TestFactory:
         assert model.max_tokens == Settings.LLM_MAX_TOKENS
         assert model.max_retries == Settings.GROQ_MAX_RETRIES
 
+    def test_gpt_oss_gets_reasoning_effort(self, monkeypatch):
+        _use(monkeypatch, "groq", FAKE_KEY)
+        monkeypatch.setattr(Settings, "GROQ_MODEL", "openai/gpt-oss-120b")
+        monkeypatch.setattr(Settings, "GROQ_REASONING_EFFORT", "low")
+        assert llm.get_tool_llm().reasoning_effort == "low"
+
+    @pytest.mark.parametrize("model,effort", [("llama-3.3-70b-versatile", "low"), ("openai/gpt-oss-20b", "")])
+    def test_reasoning_effort_not_sent_when_not_applicable(self, monkeypatch, model, effort):
+        _use(monkeypatch, "groq", FAKE_KEY)
+        monkeypatch.setattr(Settings, "GROQ_MODEL", model)
+        monkeypatch.setattr(Settings, "GROQ_REASONING_EFFORT", effort)
+        assert llm.get_tool_llm().reasoning_effort is None
+
     def test_tool_llm_uses_the_smaller_token_limit(self, monkeypatch):
         _use(monkeypatch, "groq", FAKE_KEY)
         assert llm.get_tool_llm().max_tokens == Settings.LLM_MAX_TOKENS_TOOLS
