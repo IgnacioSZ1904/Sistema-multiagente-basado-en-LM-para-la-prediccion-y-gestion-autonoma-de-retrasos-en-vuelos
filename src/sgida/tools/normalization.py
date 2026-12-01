@@ -289,3 +289,137 @@ def parse_time(value: Any) -> int:
 def format_hhmm(hhmm: int) -> str:
     """1300 → "13:00"."""
     return f"{hhmm // 100:02d}:{hhmm % 100:02d}"
+
+
+# ---------------------------------------------------------------------------
+# Detección de inventos contra el texto de la consulta (P7)
+# ---------------------------------------------------------------------------
+
+_MONTH_WORDS = "|".join(sorted((re.escape(m) for m in MONTH_NAMES), key=len, reverse=True))
+_MONTH_MENTION = re.compile(
+    rf"\b({_MONTH_WORDS})\b"            # julio, jul, July, sept…
+    r"|\b\d{1,2}/\d{1,2}(/\d{2,4})?\b"  # 14/03, 3/14/2023
+    r"|\b\d{4}-\d{1,2}\b"               # 2023-07
+    r"|\bmes \d{1,2}\b|\bmonth \d{1,2}\b"
+)
+_HOUR_MENTION = re.compile(
+    r"\b\d{1,2}[:.]\d{2}\b"                         # 13:00, 8.30
+    r"|\b\d{1,2}\s*h(\d{2})?\b"                     # 13h, 13h30
+    r"|\b\d{1,2}(:\d{2})?\s*(a\.?\s?m\b|p\.?\s?m\b)"  # 11 PM, 8:00 a.m.
+    r"|\ba las \d{1,2}\b|\bat \d{1,2}\b"
+    r"|\bde la (manana|tarde|noche|madrugada)\b"
+    r"|\bmediodia\b|\bmedianoche\b|\bnoon\b|\bmidnight\b"
+)
+
+
+def grounded_in_query(text: str, field: str) -> bool:
+    """
+    True si el texto menciona algún mes (`field="month"`) o alguna hora
+    (`field="scheduled_dep"`).
+
+    Es conservador a propósito: no comprueba que el valor del LLM coincida
+    con lo mencionado (eso sería volver a hacer la extracción con reglas),
+    solo detecta el caso claro de invento: el LLM da un mes o una hora y
+    la consulta no menciona ninguno.
+    """
+    plain = _key(text or "")
+    pattern = _MONTH_MENTION if field == "month" else _HOUR_MENTION
+    return bool(pattern.search(plain))
+
+
+# ---------------------------------------------------------------------------
+# Punto de entrada: argumentos de una tool
+# ---------------------------------------------------------------------------
+
+def _is_empty(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _optional_grounded(args: dict, field: str, query_text: str, notes: list[str]) -> Any:
+    """Devuelve el valor si existe y la consulta lo respalda; None si no (y lo anota)."""
+    value = args.get(field)
+    if _is_empty(value):
+        return None
+    if query_text and not grounded_in_query(query_text, field):
+        notes.append(f"{field}={value!r} descartado: la consulta no menciona ningún "
+                     f"{'mes' if field == 'month' else 'horario'}")
+        return None
+    return value
+
+
+def _note_change(notes: list[str], field: str, before: Any, after: Any) -> None:
+    if before != after:
+        notes.append(f"{field} {before!r} → {after!r}")
+
+
+def normalize_tool_args(
+    tool_name: str, args: dict[str, Any], query_text: str = ""
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    Normaliza y valida los argumentos de una tool de vuelo.
+
+    Returns
+    -------
+    (args_normalizados, notas)
+        `notas` describe cada corrección («origin 'DFW' → 'Dallas/Fort
+        Worth, TX'») para el log. Las tools sin datos de vuelo se devuelven
+        sin cambios.
+
+    Raises
+    ------
+    NormalizationError
+        Si algún argumento no se puede resolver sin adivinar.
+    """
+    notes: list[str] = []
+
+    if tool_name == "get_flight_historical_stats":
+        out = {
+            "airline": normalize_airline(args.get("airline")),
+            "origin": normalize_city(args.get("origin"), "origin"),
+            "destination": normalize_city(args.get("destination"), "destination"),
+        }
+        for field in ("airline", "origin", "destination"):
+            _note_change(notes, field, args.get(field), out[field])
+
+        month = _optional_grounded(args, "month", query_text, notes)
+        if month is not None:
+            out["month"] = parse_month(month)
+            _note_change(notes, "month", month, out["month"])
+
+        dep = _optional_grounded(args, "scheduled_dep", query_text, notes)
+        if dep is not None:
+            out["scheduled_dep"] = format_hhmm(parse_time(dep))
+            _note_change(notes, "scheduled_dep", dep, out["scheduled_dep"])
+        return out, notes
+
+    if tool_name == "get_cascade_risk_context":
+        out = {"origin": normalize_city(args.get("origin"), "origin")}
+        _note_change(notes, "origin", args.get("origin"), out["origin"])
+
+        month = _optional_grounded(args, "month", query_text, notes)
+        if month is None:
+            raise NormalizationError(
+                "month", args.get("month"),
+                "esta tool necesita el mes y la consulta no lo indica; no lo inventes.",
+            )
+        out["month"] = parse_month(month)
+
+        dep_hour = args.get("dep_hour")
+        if isinstance(dep_hour, str) and not dep_hour.strip().isdigit():
+            dep_hour = parse_time(dep_hour) // 100
+        try:
+            dep_hour = int(dep_hour)
+        except (TypeError, ValueError):
+            raise NormalizationError("dep_hour", args.get("dep_hour"), "debe ser una hora entre 0 y 23.") from None
+        if not 0 <= dep_hour <= 23:
+            raise NormalizationError("dep_hour", args.get("dep_hour"), "debe ser una hora entre 0 y 23.")
+        out["dep_hour"] = dep_hour
+        _note_change(notes, "dep_hour", args.get("dep_hour"), dep_hour)
+
+        try:
+            out["delay_minutes"] = float(args.get("delay_minutes") or 0.0)
+        except (TypeError, ValueError):
+            out["delay_minutes"] = 0.0
+        return out, notes
+
+    return dict(args), notes

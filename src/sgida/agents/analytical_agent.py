@@ -57,6 +57,12 @@ from sgida.graph.state import AnalyticsResult, DelayPrediction, FlightContext, S
 from sgida.ml.predictor import DelayPredictor
 from sgida.prompts.analytical_prompt import ANALYTICAL_REACT_SYSTEM_PROMPT
 from sgida.tools.analytical_tools import ANALYTICAL_TOOLS
+from sgida.tools.normalization import (
+    NormalizationError,
+    normalize_tool_args,
+    parse_month,
+    parse_time,
+)
 
 logger = get_logger("analytical_agent")
 
@@ -161,6 +167,10 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
         SystemMessage(content=ANALYTICAL_REACT_SYSTEM_PROMPT),
         HumanMessage(content=f"Consulta del operador: {user_query}{context_line}"),
     ]
+    # Texto contra el que se comprueba si el mes o la hora que da el LLM
+    # aparecen en la consulta (B15, P7). Si el supervisor aporta un
+    # flight_context, sus datos son fiables y no se comprueba nada.
+    grounding_text = "" if flight_context else user_query
 
     tool_results: list[tuple[str, dict, str]] = []
     # Resultados ya obtenidos, por (tool, argumentos). Los modelos pequeños
@@ -193,6 +203,30 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
                 # resultado sin ejecutarla ni duplicarla en tool_results.
                 messages.append(ToolMessage(content=seen[key], tool_call_id=tool_call["id"]))
                 continue
+
+            # Normalización y validación de argumentos (B15-normalizar-entradas):
+            # «SW» → «WN», «DFW» → «Dallas/Fort Worth, TX», «13:00»… Si un valor
+            # no se puede resolver sin adivinar, el error vuelve al LLM con
+            # sugerencias para que corrija en el siguiente turno.
+            try:
+                tool_args, notes = normalize_tool_args(tool_name, tool_args, grounding_text)
+            except NormalizationError as exc:
+                result_content = (
+                    f"Error de validación en '{tool_name}': {exc} "
+                    "Corrige ese argumento y vuelve a llamar a la herramienta."
+                )
+                logger.warning("Tool '%s' args no válidos (%s): %s", tool_name, tool_call["args"], exc)
+                seen[key] = result_content
+                messages.append(ToolMessage(content=result_content, tool_call_id=tool_call["id"]))
+                continue
+            if notes:
+                logger.info("Tool '%s': argumentos normalizados: %s", tool_name, "; ".join(notes))
+            norm_key = _call_key({"name": tool_name, "args": tool_args})
+            if norm_key in seen:
+                # Mismos argumentos que otra llamada tras normalizar (p. ej. «SW» y «WN»).
+                seen[key] = seen[norm_key]
+                messages.append(ToolMessage(content=seen[norm_key], tool_call_id=tool_call["id"]))
+                continue
             tool_fn = _TOOLS_BY_NAME.get(tool_name)
 
             tool_start = time.perf_counter()
@@ -214,7 +248,7 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
                         tool_name, tool_args, tool_elapsed_ms, exc,
                     )
 
-            seen[key] = str(result_content)
+            seen[key] = seen[norm_key] = str(result_content)
             tool_results.append((tool_name, tool_args, str(result_content)))
             messages.append(
                 ToolMessage(content=str(result_content), tool_call_id=tool_call["id"])
@@ -253,28 +287,14 @@ def _assemble_analytics_result(tool_results: list[tuple[str, dict, str]]) -> Ana
             parsed = json.loads(content)
         except (json.JSONDecodeError, TypeError):
             continue
+        if field == "flight_historical_stats" and isinstance(parsed, dict) and parsed.get("scope") == "ruta":
+            # Sin mes u hora no es un vuelo concreto: se guarda aparte para que
+            # no alimente la predicción de retraso (B15, P6B).
+            field = "route_historical_stats"
         result[field] = parsed  # type: ignore[literal-required]
 
     result["tools_used"] = tools_used
     return result
-
-
-def _coerce_int(value: Any, default: int = 0) -> int:
-    """
-    Normaliza a int un argumento numérico que el LLM puede haber
-    devuelto como string (p. ej. scheduled_dep="0700"): `tool_call["args"]`
-    guarda el valor TAL CUAL lo generó el LLM en su mensaje, sin la
-    coerción de tipos que sí aplica LangChain al invocar la tool de
-    verdad (`tool_fn.invoke(...)`, que sí valida contra la firma
-    tipada) — por eso `get_flight_historical_stats` funciona igual con
-    "0700" que con 700, pero el código que reutiliza esos mismos
-    argumentos crudos después (aquí: `_ensure_cascade_risk_context`,
-    `_build_model_features`) no puede asumir que ya son `int`.
-    """
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _derive_flight_context(tool_results: list[tuple[str, dict, str]]) -> Optional[FlightContext]:
@@ -283,20 +303,33 @@ def _derive_flight_context(tool_results: list[tuple[str, dict, str]]) -> Optiona
     ya usados para invocar `get_flight_historical_stats` (si se llamó),
     sin ninguna llamada LLM adicional — el LLM ya extrajo esos datos del
     texto de la consulta al decidir qué tool invocar, aquí solo se
-    reutilizan. Si se invocó más de una vez, gana la última invocación.
+    reutilizan. Desde B15 esos argumentos llegan ya normalizados
+    (`sgida.tools.normalization`): códigos y ciudades de la BD, mes 1-12 y
+    hora "HH:MM", que aquí se convierte al HHMM del estado.
+
+    Solo hay vuelo concreto si están los cinco datos: una consulta sin mes
+    u hora es de ruta y no genera FlightContext ni predicción (B15, P6B).
+    Si se invocó más de una vez, gana la última invocación completa.
     Devuelve None si no se consultó ningún vuelo concreto.
     """
     derived: Optional[FlightContext] = None
 
     for tool_name, tool_args, _content in tool_results:
-        if tool_name == "get_flight_historical_stats":
+        if tool_name != "get_flight_historical_stats":
+            continue
+        fields = ("airline", "origin", "destination", "month", "scheduled_dep")
+        if any(tool_args.get(f) in (None, "") for f in fields):
+            continue
+        try:
             derived = FlightContext(
-                airline=tool_args.get("airline", ""),
-                origin=tool_args.get("origin", ""),
-                destination=tool_args.get("destination", ""),
-                month=_coerce_int(tool_args.get("month", 0)),
-                scheduled_dep=_coerce_int(tool_args.get("scheduled_dep", 0)),
+                airline=tool_args["airline"],
+                origin=tool_args["origin"],
+                destination=tool_args["destination"],
+                month=parse_month(tool_args["month"]),
+                scheduled_dep=parse_time(tool_args["scheduled_dep"]),
             )
+        except NormalizationError:
+            continue
 
     return derived
 
