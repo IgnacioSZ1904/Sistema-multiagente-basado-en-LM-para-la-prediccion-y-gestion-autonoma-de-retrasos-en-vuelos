@@ -10,6 +10,10 @@ name = "sgida"
 version = "0.5.0"
 description = "Sistema multiagente basado en LLM para la predicción y gestión autónoma de retrasos de vuelos"
 readme = "README.md"
+# Todos los derechos reservados: TFG con propiedad intelectual compartida con
+# la Universidad de Málaga (B12). Ver LICENSE.
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     # Librería del modelo de retrasos publicado (models/delay_model.joblib, B7):

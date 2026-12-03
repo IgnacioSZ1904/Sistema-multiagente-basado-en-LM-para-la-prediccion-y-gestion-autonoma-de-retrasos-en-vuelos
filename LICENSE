@@ -1,0 +1,15 @@
+Copyright (c) 2026 Ignacio Segovia y Universidad de Málaga.
+Todos los derechos reservados.
+
+Este proyecto es un Trabajo Fin de Grado del Grado en Ingeniería del Software
+de la Universidad de Málaga. Su propiedad intelectual corresponde también a la
+Universidad de Málaga, por lo que no se distribuye con una licencia abierta.
+
+El código fuente y la documentación se publican únicamente para su consulta y
+evaluación. No se concede ningún permiso para usar, copiar, modificar,
+distribuir ni crear obras derivadas de este proyecto, total o parcialmente,
+sin la autorización previa y por escrito de los titulares de los derechos.
+
+Las bibliotecas de terceros que utiliza el proyecto se rigen por sus propias
+licencias. El dataset de vuelos procede del Bureau of Transportation
+Statistics (BTS) de EE. UU. y no forma parte de este repositorio.
