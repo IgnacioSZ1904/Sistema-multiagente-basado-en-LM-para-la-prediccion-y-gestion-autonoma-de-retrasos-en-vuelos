@@ -80,7 +80,7 @@ class TestApostropheDoesNotBreakQueries:
     def test_flight_historical_stats(self):
         result = json.loads(get_flight_historical_stats.invoke({
             "airline": "AA", "origin": APOSTROPHE_CITY, "destination": "Boston, MA",
-            "month": 7, "scheduled_dep": 900,
+            "month": 7, "scheduled_dep": "09:00",
         }))
         assert "sample_size" in result
 
@@ -117,7 +117,7 @@ class TestInjectionIsTreatedAsLiteralText:
     def test_flight_historical_stats(self):
         result = json.loads(get_flight_historical_stats.invoke({
             "airline": "AA", "origin": INJECTION, "destination": "Boston, MA",
-            "month": 7, "scheduled_dep": 900,
+            "month": 7, "scheduled_dep": "09:00",
         }))
         assert result["sample_size"] == 0
 

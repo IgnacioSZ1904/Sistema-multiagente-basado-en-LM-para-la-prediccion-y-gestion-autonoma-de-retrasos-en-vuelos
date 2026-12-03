@@ -196,7 +196,7 @@ class TestGetFlightHistoricalStats:
             "origin": "Ciudad Inexistente, XX",
             "destination": "Otra Ciudad Inexistente, YY",
             "month": 1,
-            "scheduled_dep": 130,
+            "scheduled_dep": "01:30",
         })
         data = json.loads(result)
         assert data["sample_size"] == 0
@@ -211,11 +211,11 @@ class TestGetFlightHistoricalStats:
             "origin": "Chicago, IL",
             "destination": "Denver, CO",
             "month": 3,
-            "scheduled_dep": 1400,
+            "scheduled_dep": "14:00",
         })
         data = json.loads(result)
         expected_keys = {
-            "avg_dep_delay_min", "avg_arr_delay_min",
+            "scope", "avg_dep_delay_min", "avg_arr_delay_min",
             "pct_over_threshold", "sample_size", "dominant_delay_cause",
         }
         assert expected_keys.issubset(data.keys())
@@ -226,7 +226,7 @@ class TestGetFlightHistoricalStats:
             "origin": "Chicago, IL",
             "destination": "Denver, CO",
             "month": 3,
-            "scheduled_dep": 1400,
+            "scheduled_dep": "14:00",
         })
         data = json.loads(result)
         assert data["dominant_delay_cause"] in {
@@ -262,3 +262,33 @@ class TestGetCascadeRiskContext:
             assert "scheduled_dep" in row
             assert "avg_late_aircraft_delay_min" in row
             assert "total_flights" in row
+
+@pytest.mark.requires_db
+class TestFlightHistoricalStatsScope:
+    """Sin mes u hora, la tool agrega la ruta en vez de exigir datos inventados (B15)."""
+
+    _ROUTE = {"airline": "AA", "origin": "Chicago, IL", "destination": "Denver, CO"}
+
+    def test_scope_vuelo_con_los_cinco_datos(self):
+        data = json.loads(get_flight_historical_stats.invoke(
+            {**self._ROUTE, "month": 3, "scheduled_dep": "14:00"}))
+        assert data["scope"] == "vuelo"
+
+    def test_scope_ruta_sin_mes_ni_hora_agrega_mas_vuelos(self):
+        vuelo = json.loads(get_flight_historical_stats.invoke(
+            {**self._ROUTE, "month": 3, "scheduled_dep": "14:00"}))
+        ruta = json.loads(get_flight_historical_stats.invoke(self._ROUTE))
+        assert ruta["scope"] == "ruta"
+        assert ruta["sample_size"] >= vuelo["sample_size"]
+        assert ruta["sample_size"] > 0
+
+    def test_scope_ruta_con_solo_mes(self):
+        data = json.loads(get_flight_historical_stats.invoke({**self._ROUTE, "month": 3}))
+        assert data["scope"] == "ruta"
+
+    def test_hora_en_formatos_equivalentes(self):
+        a = json.loads(get_flight_historical_stats.invoke(
+            {**self._ROUTE, "month": 3, "scheduled_dep": "14:00"}))
+        b = json.loads(get_flight_historical_stats.invoke(
+            {**self._ROUTE, "month": 3, "scheduled_dep": "2 PM"}))
+        assert a == b

@@ -29,11 +29,21 @@ Herramientas disponibles:
   `get_top_delay_airports`, `get_top_delay_airlines`, \
   `get_top_delay_routes`, `get_delay_by_month`, `get_delay_by_hour`, \
   `get_delay_causes_breakdown`.
-- DE VUELO CONCRETO (solo si la consulta trae aerolínea + ruta + \
-  fecha/mes + hora, o se te proporciona un `flight_context`): \
-  `get_flight_historical_stats` (estadísticas agregadas del vuelo) y, \
-  si además preguntan por el efecto en otros vuelos, \
-  `get_cascade_risk_context`.
+- DE VUELO O RUTA CONCRETA (si la consulta trae al menos aerolínea + \
+  origen + destino, o se te proporciona un `flight_context`): \
+  `get_flight_historical_stats` (estadísticas agregadas del vuelo, o de \
+  toda la ruta si faltan mes u hora) y, si además preguntan por el \
+  efecto en otros vuelos, `get_cascade_risk_context`.
+
+Formato de los argumentos:
+- `airline`: código de 2 caracteres (AA, WN, B6, F9…) o nombre de la \
+  aerolínea tal como aparece en la consulta.
+- `origin` / `destination`: "Ciudad, ST" (ej. "Dallas/Fort Worth, TX") \
+  o el código IATA del aeropuerto (ej. "DFW").
+- `month`: número 1-12. `scheduled_dep`: hora "HH:MM" en 24 h \
+  (ej. "05:00", "13:00", "23:00").
+- Si la consulta NO indica el mes o la hora, OMITE ese argumento. Nunca \
+  pongas 0 ni un valor por defecto o supuesto.
 
 Reglas:
 
@@ -50,6 +60,10 @@ Reglas:
    distintos (p. ej. sin restringir por hora exacta) antes de darte por \
    vencido.
 4. No llames a la misma herramienta dos veces con los mismos argumentos.
-5. No redactes texto narrativo, resúmenes ni conclusiones en ningún \
+5. Si una herramienta responde "Error de validación", corrige SOLO el \
+   argumento indicado usando las opciones que te propone y vuelve a \
+   llamarla. Si la ciudad es ambigua y la consulta no permite elegir, \
+   no la llames.
+6. No redactes texto narrativo, resúmenes ni conclusiones en ningún \
    momento — tu única salida son las llamadas a herramientas.
 """

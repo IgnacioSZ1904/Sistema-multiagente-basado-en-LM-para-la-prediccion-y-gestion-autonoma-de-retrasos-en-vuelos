@@ -15,11 +15,13 @@ import pytest
 from sgida.tools.normalization import (
     NormalizationError,
     format_hhmm,
+    grounded_in_query,
     normalize_airline,
     normalize_city,
     parse_month,
     parse_time,
 )
+from sgida.tools import normalization
 
 AIRLINES = {"AA", "AS", "B6", "DL", "F9", "G4", "HA", "NK", "UA", "WN"}
 CITIES = [
@@ -165,3 +167,102 @@ def test_format_hhmm():
     assert format_hhmm(500) == "05:00"
     assert format_hhmm(1330) == "13:30"
     assert format_hhmm(0) == "00:00"
+
+
+# --------------------------------------------------------------------------- inventos (P7)
+
+@pytest.mark.parametrize("text, month, hour", [
+    # Frases de los bloques parcial / vuelo_completo / redaccion de B10
+    ("¿Suelen retrasarse los vuelos de American Airlines de Miami, FL a Jacksonville, FL?", False, False),
+    ("¿Cómo va el vuelo de Pittsburgh, PA a Chicago, IL de las 20:00?", False, True),
+    ("Vuelo de Southwest de Houston, TX a Panama City, FL en julio, ¿tendrá retraso?", True, False),
+    ("Will the Frontier flight from Denver, CO to Fort Lauderdale, FL on March 14, 2023 "
+     "departing at 11 PM be delayed?", True, True),
+    ("vuelo WN HOU-DAL 12 ago 2023 salida 19:00, va con retraso?", True, True),
+    ("retraso del delta columbus, oh a atlanta, ga el 9 de julio de 2023 a las 6 de la tarde", True, True),
+    ("AA DFW → FLL, marzo 2023, 2 PM. ¿Se retrasará?", True, True),
+    ("Vuelo UA Sacramento, CA → Denver, CO, 14/09/2023, salida 16h", True, True),
+    ("¿Qué aerolíneas acumulan más retraso?", False, False),
+])
+def test_grounded_in_query(text, month, hour):
+    assert grounded_in_query(text, "month") is month
+    assert grounded_in_query(text, "scheduled_dep") is hour
+
+
+def test_grounded_in_query_todo_el_dataset_b10():
+    """Las menciones detectadas coinciden con los campos esperados en los 35 casos de vuelo."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "evals" / "dataset.jsonl"
+    if not path.exists():
+        pytest.skip("sin dataset de evaluación")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        case = json.loads(line)
+        if case["block"] not in ("vuelo_completo", "parcial", "redaccion"):
+            continue
+        fc = case["expected"].get("flight_context") or {}
+        assert grounded_in_query(case["query"], "month") is ("month" in fc), case["id"]
+        assert grounded_in_query(case["query"], "scheduled_dep") is ("scheduled_dep" in fc), case["id"]
+
+
+# --------------------------------------------------------------------------- normalize_tool_args
+
+@pytest.fixture
+def _catalogs(monkeypatch):
+    monkeypatch.setattr(normalization.catalog, "valid_airlines", lambda: frozenset(AIRLINES))
+    monkeypatch.setattr(normalization.catalog, "valid_cities", lambda: tuple(CITIES))
+    monkeypatch.setattr(normalization.catalog, "iata_to_city", lambda: IATA)
+
+
+def test_normalize_tool_args_stats(_catalogs):
+    args, notes = normalization.normalize_tool_args(
+        "get_flight_historical_stats",
+        {"airline": "SW", "origin": "DFW", "destination": "FLL", "month": "3", "scheduled_dep": 130},
+        "Southwest DFW-FLL el 3 de marzo a las 01:30",
+    )
+    assert args == {"airline": "WN", "origin": "Dallas/Fort Worth, TX",
+                    "destination": "Fort Lauderdale, FL", "month": 3, "scheduled_dep": "01:30"}
+    assert any("'SW' → 'WN'" in n for n in notes)
+
+
+def test_normalize_tool_args_descarta_lo_no_mencionado(_catalogs):
+    args, notes = normalization.normalize_tool_args(
+        "get_flight_historical_stats",
+        {"airline": "AA", "origin": "Miami, FL", "destination": "Chicago, IL",
+         "month": 1, "scheduled_dep": "08:30"},
+        "¿Suelen retrasarse los AA de Miami a Chicago?",
+    )
+    assert "month" not in args and "scheduled_dep" not in args
+    assert len(notes) == 2
+
+
+def test_normalize_tool_args_sin_texto_no_contrasta(_catalogs):
+    args, _ = normalization.normalize_tool_args(
+        "get_flight_historical_stats",
+        {"airline": "AA", "origin": "Miami, FL", "destination": "Chicago, IL",
+         "month": 1, "scheduled_dep": "08:30"},
+        "",
+    )
+    assert args["month"] == 1 and args["scheduled_dep"] == "08:30"
+
+
+def test_normalize_tool_args_cascade(_catalogs):
+    args, _ = normalization.normalize_tool_args(
+        "get_cascade_risk_context",
+        {"origin": "ORD", "month": "julio", "dep_hour": "13:00", "delay_minutes": "45"},
+        "vuelo de Chicago en julio a las 13:00",
+    )
+    assert args == {"origin": "Chicago, IL", "month": 7, "dep_hour": 13, "delay_minutes": 45.0}
+
+    with pytest.raises(NormalizationError):
+        normalization.normalize_tool_args(
+            "get_cascade_risk_context", {"origin": "ORD", "month": 7, "dep_hour": 30}, "")
+    with pytest.raises(NormalizationError, match="month"):
+        normalization.normalize_tool_args(
+            "get_cascade_risk_context", {"origin": "ORD", "month": 7, "dep_hour": 9},
+            "¿cascada desde Chicago?")
+
+
+def test_normalize_tool_args_otras_tools_sin_cambios():
+    assert normalization.normalize_tool_args("get_top_delay_airports", {"limit": 5}, "x") == ({"limit": 5}, [])

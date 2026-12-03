@@ -155,6 +155,23 @@ uv run sgida-eval report                                            # escribe do
 
 `run` se puede interrumpir y relanzar: continúa donde lo dejó. Resultados y conclusiones en [`docs/evaluacion.md`](docs/evaluacion.md).
 
+Opciones de `run`:
+- `--tag b15`: guarda los resultados en `<modelo>@b15_<etapa>.jsonl` para comparar versiones del código sin pisar los runs anteriores.
+- `--dataset formatos`: usa los 15 casos de `evals/dataset_formatos.jsonl`, con códigos IATA, nombres comerciales y horas como «11 PM».
+
+### 8. Normalización de las entradas de las tools
+
+El LLM escribe los argumentos de las tools de vuelo y no siempre en el formato de la BD. Antes de ejecutar cada tool, `src/sgida/tools/normalization.py` los traduce:
+- «Southwest» o «SW» → `WN`;
+- «DFW» → `Dallas/Fort Worth, TX`;
+- «11 PM» → `23:00`.
+
+Si un valor es ambiguo («Dallas») o no existe, devuelve el error al LLM con las opciones válidas en vez de adivinar. También descarta el mes o la hora que la consulta no menciona. Las ciudades y aerolíneas válidas se leen de la BD. La tabla IATA → ciudad (`src/sgida/data/airports_iata.csv`) se genera desde el lookup oficial de BTS:
+
+```powershell
+uv run python scripts/build_airport_lookup.py
+```
+
 ---
 
 ## 📂 Estructura relevante del repositorio

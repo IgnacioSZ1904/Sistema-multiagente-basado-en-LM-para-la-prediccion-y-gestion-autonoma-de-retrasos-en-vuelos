@@ -101,3 +101,12 @@ def test_token_counter_sums_usage():
 def test_run_path_is_safe_for_windows(tmp_path):
     assert run_path("openai/gpt-oss-20b", "full", tmp_path).name == "openai-gpt-oss-20b_full.jsonl"
     assert run_path("qwen3:1.7b", "extraction", tmp_path).name == "qwen3-1.7b_extraction.jsonl"
+
+
+def test_run_path_con_tag_no_pisa_el_run_sin_tag(tmp_path):
+    from sgida.evaluation.runner import run_path
+
+    base = run_path("qwen3:1.7b", "extraction", tmp_path)
+    tagged = run_path("qwen3:1.7b", "extraction", tmp_path, tag="b15-formatos")
+    assert base.name == "qwen3-1.7b_extraction.jsonl"
+    assert tagged.name == "qwen3-1.7b@b15-formatos_extraction.jsonl"

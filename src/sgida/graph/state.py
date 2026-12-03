@@ -211,6 +211,9 @@ class AnalyticsResult(TypedDict, total=False):
     delay_by_month: list[MonthStat]
     delay_causes_breakdown: list[CauseStat]
     flight_historical_stats: FlightHistoricalStats
+    route_historical_stats: dict
+    # Igual que flight_historical_stats pero sin mes u hora (scope "ruta"):
+    # consulta parcial, no alimenta la predicción (B15-normalizar-entradas).
     cascade_risk_context: list[CascadeRiskFlight]
     tools_used: list[str]
 

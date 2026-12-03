@@ -36,6 +36,14 @@ from sgida.prompts.communication_prompt import COMMUNICATION_SYSTEM_PROMPT
 
 logger = get_logger("communication_agent")
 
+# Texto de respaldo cuando el LLM responde con `final_response` vacío (pasa
+# con algunos modelos al rechazar una consulta, p. ej. una inyección de
+# prompt). Sin él, el supervisor no vería respuesta y volvería a este nodo.
+EMPTY_RESPONSE_FALLBACK = (
+    "No he podido generar una respuesta para esta consulta. Puedo ayudarte "
+    "con retrasos de vuelos, estadísticas históricas y gestión de disrupciones."
+)
+
 
 # ---------------------------------------------------------------------------
 # Esquema de salida estructurada (única llamada LLM)
@@ -148,6 +156,10 @@ def communication_agent(state: SGIDAState) -> dict:
             "de nuevo en unos momentos."
         )
         draft_notifications = []
+
+    if not (final_text or "").strip():
+        logger.warning("El LLM devolvio final_response vacio; se usa el texto de respaldo.")
+        final_text = EMPTY_RESPONSE_FALLBACK
 
     return {
         "final_response": final_text,

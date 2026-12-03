@@ -55,9 +55,16 @@ class TokenCounter(BaseCallbackHandler):
                 self.tokens_out += int(usage.get("output_tokens") or 0)
 
 
-def run_path(model: str, stage: str, runs_dir: Path = RUNS_DIR) -> Path:
-    """Fichero de resultados de un modelo y una etapa (nombre válido en Windows)."""
+def run_path(model: str, stage: str, runs_dir: Path = RUNS_DIR, tag: str | None = None) -> Path:
+    """
+    Fichero de resultados de un modelo y una etapa (nombre válido en Windows).
+
+    Con `tag` (p. ej. "b15") el nombre es `<modelo>@<tag>_<etapa>.jsonl`, para
+    no pisar los runs de otra versión del código (evolutivo B15).
+    """
     safe = re.sub(r"[^\w.-]+", "-", model)
+    if tag:
+        safe += "@" + re.sub(r"[^\w.-]+", "-", tag)
     return runs_dir / f"{safe}_{stage}.jsonl"
 
 

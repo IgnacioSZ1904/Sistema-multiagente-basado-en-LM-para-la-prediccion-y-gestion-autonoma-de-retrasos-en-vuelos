@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from sgida.config.settings import PROJECT_ROOT
-from sgida.evaluation.dataset import BLOCK_SIZES
+from sgida.evaluation.dataset import BLOCK_SIZES, EXTRA_BLOCKS
 from sgida.evaluation.runner import RUNS_DIR, load_records
 from sgida.evaluation.scoring import aggregate, score_case
 
@@ -88,12 +88,13 @@ def build_report(cases: list[dict], gold: dict[str, bool], runs_dir: Path = RUNS
                  f"{_num(m['tokens_in_mean'])} / {_num(m['tokens_out_mean'])}"]
         lines.append("| " + " | ".join(cells) + " |")
 
+    blocks = [*BLOCK_SIZES, *sorted(EXTRA_BLOCKS)]
     lines += ["", "## Extracción exacta por bloque", "",
-              "| Modelo | Etapa | " + " | ".join(BLOCK_SIZES) + " |",
-              "|" + "---|" * (len(BLOCK_SIZES) + 2)]
+              "| Modelo | Etapa | " + " | ".join(blocks) + " |",
+              "|" + "---|" * (len(blocks) + 2)]
     for model, stage, rows in runs:
         cells = [model, stage]
-        for block in BLOCK_SIZES:
+        for block in blocks:
             in_block = [r for r in rows if r["block"] == block]
             cells.append(_pct(aggregate(in_block)["extraction_exact"]) if in_block else "—")
         lines.append("| " + " | ".join(cells) + " |")

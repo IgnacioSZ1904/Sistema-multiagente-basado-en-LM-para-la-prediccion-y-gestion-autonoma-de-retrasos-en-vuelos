@@ -27,11 +27,13 @@ Columnas disponibles en la vista `flights`:
 from __future__ import annotations
 
 import json
+from typing import Optional
 
 from langchain_core.tools import tool
 
 from sgida.config.db import query
 from sgida.config.settings import Settings
+from sgida.tools.normalization import parse_month, parse_time
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +199,8 @@ def get_flight_historical_stats(
     airline: str,
     origin: str,
     destination: str,
-    month: int,
-    scheduled_dep: int,
+    month: Optional[int] = None,
+    scheduled_dep: Optional[str] = None,
 ) -> str:
     """
     Devuelve estadísticas históricas agregadas para un vuelo concreto.
@@ -209,18 +211,30 @@ def get_flight_historical_stats(
     una disrupción, nivel de confianza, etc.) se calcula después, de forma
     determinista, a partir de estos hechos.
 
+    Si faltan `month` o `scheduled_dep` (la consulta no los da), agrega
+    toda la ruta de esa aerolínea en lugar de inventarlos (evolutivo
+    B15-normalizar-entradas): `scope` vale "ruta" en ese caso y "vuelo"
+    cuando están los cinco datos.
+
     Args:
-        airline:       Código de aerolínea (Marketing_Airline_Network, ej. "AA").
-        origin:        Ciudad de origen (ej. "New York, NY").
-        destination:   Ciudad de destino (ej. "Los Angeles, CA").
-        month:         Mes del vuelo (1-12).
-        scheduled_dep: Hora de salida programada en formato HHMM (ej. 830).
+        airline:       Código de aerolínea (ej. "AA") o nombre ("American Airlines").
+        origin:        Ciudad de origen en formato "Ciudad, ST" (ej. "New York, NY")
+                       o código IATA (ej. "JFK").
+        destination:   Ciudad de destino, mismo formato que origin.
+        month:         Mes del vuelo (1-12). Omitir si la consulta no lo indica.
+        scheduled_dep: Hora de salida programada "HH:MM" (ej. "08:30").
+                       Omitir si la consulta no la indica.
 
     Returns:
-        JSON con campos: avg_dep_delay_min, avg_arr_delay_min,
+        JSON con campos: scope, avg_dep_delay_min, avg_arr_delay_min,
         pct_over_threshold, sample_size, dominant_delay_cause.
     """
-    dep_hour = scheduled_dep // 100
+    # El agente ya entrega los argumentos normalizados (ver
+    # sgida.tools.normalization); se vuelve a convertir aquí para que la
+    # tool sea robusta también si se invoca directamente.
+    month_n = parse_month(month) if month not in (None, "") else None
+    dep_hour = parse_time(scheduled_dep) // 100 if scheduled_dep not in (None, "") else None
+    scope = "vuelo" if month_n is not None and dep_hour is not None else "ruta"
     sql = """
         WITH base AS (
             SELECT
@@ -235,8 +249,8 @@ def get_flight_historical_stats(
             WHERE Marketing_Airline_Network = $airline
               AND OriginCityName            = $origin
               AND DestCityName              = $destination
-              AND Month                     = $month
-              AND (CRSDepTime // 100) = $dep_hour
+              AND ($month IS NULL OR Month = $month)
+              AND ($dep_hour IS NULL OR (CRSDepTime // 100) = $dep_hour)
               AND DepDelayMinutes IS NOT NULL
               AND ArrDelayMinutes IS NOT NULL
         ),
@@ -280,20 +294,21 @@ def get_flight_historical_stats(
         "airline": airline,
         "origin": origin,
         "destination": destination,
-        "month": month,
+        "month": month_n,
         "dep_hour": dep_hour,
         "threshold": Settings.DELAY_THRESHOLD_MINUTES,
     })
     if not rows or rows[0]["sample_size"] == 0:
         return json.dumps({
             "error": "Sin datos históricos suficientes para esta combinación.",
+            "scope": scope,
             "avg_dep_delay_min": None,
             "avg_arr_delay_min": None,
             "pct_over_threshold": None,
             "sample_size": 0,
             "dominant_delay_cause": "unknown",
         }, ensure_ascii=False)
-    return json.dumps(rows[0], ensure_ascii=False)
+    return json.dumps({"scope": scope, **rows[0]}, ensure_ascii=False)
 
 
 @tool

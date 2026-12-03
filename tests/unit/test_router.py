@@ -57,14 +57,14 @@ class TestSafeNextNodeHappyPath:
 class TestSafeNextNodeIterationLimit:
     """Salvaguarda 1: límite de iteraciones del grafo."""
 
-    def test_forces_communication_agent_when_limit_reached_without_response(
-        self, state_fresh
-    ):
+    def test_forces_end_when_limit_exceeded_even_without_response(self, state_fresh):
+        # Pasado el límite ya hubo una pasada extra por comunicación: aunque
+        # no dejara respuesta, el grafo termina (antes giraba sin fin).
         state = dict(state_fresh)
         state["iteration"] = 999  # muy por encima de cualquier límite razonable
         with patch("sgida.graph.router.Settings.GRAPH_MAX_ITERATIONS", 10):
             result = safe_next_node(state, "analytical_agent")
-        assert result == "communication_agent"
+        assert result == END_NODE
 
     def test_forces_end_when_limit_reached_and_response_already_exists(
         self, state_with_final_response
