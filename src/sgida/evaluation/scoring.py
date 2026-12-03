@@ -47,6 +47,7 @@ INTENT_BY_BLOCK = {
     "general": "general",
     "seguridad": "fuera_de_dominio",
     "encadenada": "general",
+    "filtro": "general",  # B23: consulta general con un filtro
 }
 # Bloque cuyas consultas encadenan tools (B16): el clasificador debe marcar
 # `chained`; en el resto, no.

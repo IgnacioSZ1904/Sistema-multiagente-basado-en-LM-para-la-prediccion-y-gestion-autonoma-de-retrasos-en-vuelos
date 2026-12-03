@@ -218,6 +218,9 @@ class AnalyticsResult(TypedDict, total=False):
     # Rutas consultadas antes de la de `route_historical_stats` en la misma
     # consulta (encadenadas, B16). Cada estadística lleva su aerolínea, origen
     # y destino.
+    filtered_results: list[dict]
+    # Llamadas a tools exploratorias con filtros (B23): cada una es
+    # {"tool", "filters", "result"}, p. ej. delay_by_month de airline "B6".
     cascade_risk_context: list[CascadeRiskFlight]
     tools_used: list[str]
 

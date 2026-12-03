@@ -27,7 +27,7 @@ def _schema_chars(tools) -> int:
 
 @pytest.mark.parametrize("name,text,limit", [
     ("intención", INTENT_SYSTEM_PROMPT, 1900),
-    ("analítico", ANALYTICAL_REACT_SYSTEM_PROMPT, 2850),
+    ("analítico", ANALYTICAL_REACT_SYSTEM_PROMPT, 3100),  # B23: +filtros
     ("disrupción", DISRUPTION_STRUCTURED_SYSTEM_PROMPT, 2250),
     ("comunicación", COMMUNICATION_SYSTEM_PROMPT, 2050),
 ])
@@ -36,8 +36,8 @@ def test_prompt_no_crece(name, text, limit):
 
 
 @pytest.mark.parametrize("name,tools,limit", [
-    ("todas", ANALYTICAL_TOOLS, 2350),
-    ("exploratorias", EXPLORATORY_TOOLS, 1500),
+    ("todas", ANALYTICAL_TOOLS, 3650),  # B23: filtros opcionales
+    ("exploratorias", EXPLORATORY_TOOLS, 2850),  # B23
 ])
 def test_esquemas_de_tools_no_crecen(name, tools, limit):
     size = _schema_chars(tools)

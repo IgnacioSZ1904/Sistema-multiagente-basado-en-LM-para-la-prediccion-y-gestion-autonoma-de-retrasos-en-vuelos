@@ -83,6 +83,14 @@ def _check_schema(con: duckdb.DuckDBPyConnection, path: str) -> None:
             "Reconstrúyela con: sgida-ingest", path,
         )
         return
+    tables = {r[0] for r in con.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+    ).fetchall()}
+    if "agg_cube" not in tables:
+        logger.warning(
+            "La base de datos %s no tiene 'agg_cube' (esquema anterior a B23): "
+            "las tools exploratorias fallarán. Reconstrúyela con: sgida-ingest", path,
+        )
     built_with = int(row[0]) if row else None
     if built_with != Settings.DELAY_THRESHOLD_MINUTES:
         logger.warning(

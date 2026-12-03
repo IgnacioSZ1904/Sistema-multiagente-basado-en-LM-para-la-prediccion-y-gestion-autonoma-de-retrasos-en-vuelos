@@ -133,3 +133,14 @@ def test_chained_se_propaga_al_resultado():
                        IntentOutput(intent="general", chained=True))
     assert result.chained is True
     assert _classify("¿Qué aerolíneas se retrasan más?", IntentOutput(intent="general")).chained is False
+
+
+def test_encadenada_por_reglas_si_el_llm_no_la_marca():
+    # B23: en la prueba manual el LLM devolvió chained=False para estas dos.
+    for query in (
+        "¿Qué aerolíneas tienen más retraso y qué tal va la peor en diciembre?",
+        "¿Cuál es el aeropuerto con más retrasos y a qué horas se retrasan más sus vuelos?",
+    ):
+        result = _classify(query, IntentOutput(intent="general", chained=False))
+        assert result.chained is True
+        assert "encadenada detectada por reglas" in result.notes

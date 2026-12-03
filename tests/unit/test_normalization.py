@@ -16,6 +16,7 @@ from sgida.tools.normalization import (
     NormalizationError,
     format_hhmm,
     grounded_in_query,
+    looks_chained,
     normalize_airline,
     normalize_city,
     parse_month,
@@ -281,3 +282,34 @@ def test_months_named(text, months):
     # B11: meses que nombra la consulta, para validar el del clasificador.
     from sgida.tools.normalization import months_named
     assert months_named(text) == months
+
+
+# --- Consultas encadenadas (B23) ---------------------------------------------
+
+@pytest.mark.parametrize("query", [
+    "¿Qué aerolíneas tienen más retraso y qué tal va la peor en diciembre?",
+    "¿Cuál es el aeropuerto con más retrasos y a qué horas se retrasan más sus vuelos?",
+    "¿Qué aerolínea tiene más retraso y cómo le va en la ruta de Chicago, IL a New York, NY?",
+    "¿Qué aeropuerto tiene más retrasos? Dame el histórico de AA desde ese aeropuerto.",
+])
+def test_looks_chained(query):
+    assert looks_chained(query)
+
+
+@pytest.mark.parametrize("query", [
+    "¿Qué aeropuertos tienen más retrasos?",
+    "¿Cuál es la peor aerolínea?",
+    "Dame un resumen de los aeropuertos y las franjas horarias más problemáticas.",
+    "¿Es mejor volar por la mañana o por la tarde para evitar retrasos?",
+])
+def test_no_looks_chained(query):
+    assert not looks_chained(query)
+
+
+def test_dataset_encadenadas_y_generales():
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "evals" / "dataset.jsonl"
+    for case in map(json.loads, path.read_text(encoding="utf-8").splitlines()):
+        if case["block"] in ("encadenada", "general", "filtro"):
+            assert looks_chained(case["query"]) == (case["block"] == "encadenada"), case["id"]

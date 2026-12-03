@@ -71,6 +71,7 @@ from sgida.ml.predictor import DelayPredictor
 from sgida.prompts.analytical_prompt import ANALYTICAL_REACT_SYSTEM_PROMPT
 from sgida.tools.analytical_tools import ANALYTICAL_TOOLS, CODE_ONLY_TOOLS, EXPLORATORY_TOOLS
 from sgida.tools.normalization import (
+    EXPLORATORY_FILTERS,
     NormalizationError,
     format_hhmm,
     normalize_tool_args,
@@ -199,6 +200,7 @@ def _run_react_loop(
     flight_context: Any | None,
     tools: list | None = None,
     single_turn: bool = False,
+    chained: bool = False,
 ) -> list[tuple[str, dict, str]]:
     """
     Ejecuta el bucle ReAct manual: el LLM decide qué herramientas llamar,
@@ -209,6 +211,9 @@ def _run_react_loop(
     Con `single_turn=True` (B16) termina además en cuanto un turno ejecuta
     sus tools sin ningún error, sin volver a llamar al LLM. Si alguna falló,
     sigue para que el LLM la corrija.
+
+    Con `chained=True` (B23) termina tras dos turnos sin errores: una
+    encadenada son dos pasos (resultado → consulta filtrada).
 
     Returns
     -------
@@ -244,6 +249,7 @@ def _run_react_loop(
     # (evolutivo B14-qwen-local-cpu).
     seen: dict[tuple[str, str], str] = {}
 
+    ok_turns = 0
     for turn in range(_MAX_REACT_TURNS):
         response: AIMessage = _invoke_with_retry(llm_with_tools, messages, turn)
         messages.append(response)
@@ -324,6 +330,14 @@ def _run_react_loop(
                 ToolMessage(content=str(result_content), tool_call_id=tool_call["id"])
             )
 
+        if not turn_failed:
+            ok_turns += 1
+        if chained and not turn_failed and ok_turns >= 2:
+            # B23: una encadenada son dos pasos (resultado → consulta filtrada).
+            # Con los dos sin errores, el turno de cierre solo costaba tiempo
+            # (11,7 s en la prueba manual).
+            logger.info("Encadenada: dos turnos sin errores; fin del ReAct sin turno de cierre.")
+            break
         if single_turn and not turn_failed:
             # B16: sin errores no hace falta otro turno solo para que el LLM
             # diga que ha terminado (costaba ~1.700-2.000 tokens).
@@ -349,11 +363,13 @@ def _assemble_analytics_result(tool_results: list[tuple[str, dict, str]]) -> Ana
     devolvieron las herramientas, sin pasar por el LLM. Cada tool
     devuelve exactamente el shape que espera su campo correspondiente
     (ver _TOOL_NAME_TO_FIELD); si una tool se invocó más de una vez,
-    gana la última invocación.
+    gana la última invocación. Las exploratorias con filtros van a
+    `filtered_results` (B23).
     """
     result: AnalyticsResult = {}
     tools_used: list[str] = []
     earlier_routes: list[dict] = []
+    filtered: list[dict] = []
 
     for tool_name, tool_args, content in tool_results:
         tools_used.append(tool_name)
@@ -364,6 +380,18 @@ def _assemble_analytics_result(tool_results: list[tuple[str, dict, str]]) -> Ana
             parsed = json.loads(content)
         except (json.JSONDecodeError, TypeError):
             continue
+        if tool_name in EXPLORATORY_FILTERS:
+            filters = {
+                k: v for k, v in (tool_args or {}).items()
+                if k != "limit" and v not in (None, "")
+            }
+            if filters:
+                # Con filtros los datos son solo de esa aerolínea, aeropuerto,
+                # mes u hora: van aparte y con sus filtros, para que
+                # comunicación no los presente como el total y dos llamadas a
+                # la misma tool no se pisen (B23, P5A).
+                filtered.append({"tool": tool_name, "filters": filters, "result": parsed})
+                continue
         if field == "flight_historical_stats" and isinstance(parsed, dict):
             # La tool no repite a qué vuelo o ruta se refieren las cifras; sin
             # esto, comunicación no sabe de qué ruta habla (consultas
@@ -382,6 +410,8 @@ def _assemble_analytics_result(tool_results: list[tuple[str, dict, str]]) -> Ana
 
     if earlier_routes:
         result["other_route_stats"] = earlier_routes
+    if filtered:
+        result["filtered_results"] = filtered
     result["tools_used"] = tools_used
     return result
 
@@ -631,6 +661,7 @@ def analytical_agent(state: SGIDAState) -> dict:
                 # Un solo turno si el clasificador dice que no encadena
                 # (B16); sin clasificación (None), como siempre.
                 single_turn=state.get("chained") is False,
+                chained=state.get("chained") is True,
             )
         analytics_result = _assemble_analytics_result(tool_results)
         flight_context = state.get("flight_context") or _derive_flight_context(tool_results)

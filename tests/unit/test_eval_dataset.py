@@ -76,10 +76,11 @@ def test_gold_roundtrip(tmp_path):
 @pytest.mark.skipif(not DATASET_PATH.exists(), reason="dataset aún no creado (T3)")
 def test_real_dataset_is_valid():
     cases = load_dataset()
-    # Los 50 del reparto de B10 más las consultas encadenadas de B16.
+    # Los 50 del reparto de B10, las encadenadas de B16/B23 y el filtro de B23.
     main = [c for c in cases if c["block"] in BLOCK_SIZES]
     assert len(main) == sum(BLOCK_SIZES.values())
-    assert sum(c["block"] == "encadenada" for c in cases) == 3
+    assert sum(c["block"] == "encadenada" for c in cases) == 5
+    assert sum(c["block"] == "filtro" for c in cases) == 1
     assert 18 <= sum(c.get("full", False) for c in cases) <= 22
 
 

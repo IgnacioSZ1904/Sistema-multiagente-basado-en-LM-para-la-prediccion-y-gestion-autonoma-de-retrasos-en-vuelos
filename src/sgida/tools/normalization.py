@@ -352,6 +352,24 @@ def months_named(text: str) -> set[int]:
     return found
 
 
+# Consulta encadenada (B23): una segunda parte que se refiere al resultado
+# de la primera («… y qué tal va LA PEOR», «… y a qué horas SUS vuelos»,
+# «… ¿cómo LE VA en…?»). Red de seguridad del clasificador: si el LLM no la
+# marca, el analítico pararía tras el primer turno sin poder responder.
+_CHAINED_RE = re.compile(
+    r"(\by\b|[?.;,]).*?\b("
+    r"la peor|el peor|los peores|las peores|la mejor|el mejor|los mejores|las mejores|"
+    r"ese|esa|esos|esas|sus|dich[oa]s?|ell[oa]s?|le va|les va"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def looks_chained(text: str) -> bool:
+    """True si la consulta parece encadenada (una parte depende de otra)."""
+    return bool(_CHAINED_RE.search(text or ""))
+
+
 # ---------------------------------------------------------------------------
 # Punto de entrada: argumentos de una tool
 # ---------------------------------------------------------------------------
@@ -381,7 +399,8 @@ def normalize_tool_args(
     tool_name: str, args: dict[str, Any], query_text: str = ""
 ) -> tuple[dict[str, Any], list[str]]:
     """
-    Normaliza y valida los argumentos de una tool de vuelo.
+    Normaliza y valida los argumentos de una tool de vuelo o los filtros
+    de una tool exploratoria (B23).
 
     Returns
     -------
@@ -447,4 +466,67 @@ def normalize_tool_args(
             out["delay_minutes"] = 0.0
         return out, notes
 
+    if tool_name in EXPLORATORY_FILTERS:
+        return _normalize_filters(tool_name, args, notes), notes
+
     return dict(args), notes
+
+
+# Filtros que admite cada tool exploratoria (B23-filtros-tools-exploratorias).
+EXPLORATORY_FILTERS: dict[str, tuple[str, ...]] = {
+    "get_top_delay_airports": ("airline", "month", "hour"),
+    "get_top_delay_airlines": ("origin", "month", "hour"),
+    "get_top_delay_routes": ("airline", "origin", "month", "hour"),
+    "get_delay_by_month": ("airline", "origin", "hour"),
+    "get_delay_by_hour": ("airline", "origin", "month"),
+    "get_delay_causes_breakdown": ("airline", "origin", "month", "hour"),
+}
+
+
+def parse_hour(value: Any) -> int:
+    """Hora 0-23: acepta 14, "14", "14:00", "2 PM"… (B23)."""
+    if isinstance(value, bool):
+        raise NormalizationError("hour", value, "debe ser una hora entre 0 y 23.")
+    if isinstance(value, int) or (isinstance(value, str) and value.strip().isdigit()):
+        hour = int(value)
+        if 0 <= hour <= 23:
+            return hour
+        raise NormalizationError("hour", value, "debe ser una hora entre 0 y 23.")
+    return parse_time(value) // 100
+
+
+def _normalize_filters(tool_name: str, args: dict[str, Any], notes: list[str]) -> dict[str, Any]:
+    """
+    Normaliza los filtros de una tool exploratoria (B23). A diferencia de
+    la tool de vuelo, no se exige que el valor aparezca en la consulta: en
+    una consulta encadenada sale del resultado anterior («la peor
+    aerolínea» → B6). Los filtros vacíos o nulos se quitan, porque la tool
+    no acepta null.
+    """
+    out: dict[str, Any] = {}
+    if not _is_empty(args.get("limit")):
+        out["limit"] = args["limit"]
+    parsers = {
+        "airline": normalize_airline,
+        "origin": lambda v: normalize_city(v, "origin"),
+        "month": parse_month,
+        "hour": parse_hour,
+    }
+    for field in EXPLORATORY_FILTERS[tool_name]:
+        value = args.get(field)
+        if _is_empty(value):
+            continue
+        out[field] = parsers[field](value)
+        _note_change(notes, field, value, out[field])
+    unsupported = sorted(k for k in args if k not in out and k != "limit" and not _is_empty(args[k]))
+    if unsupported:
+        # Error y no aviso: en la prueba manual el LLM pidió
+        # get_delay_by_month(month=12) para «B6 en diciembre»; ignorar el
+        # filtro devolvía la media de todas las aerolíneas sin que nadie lo
+        # notara. Con el error, el LLM corrige en el siguiente turno.
+        raise NormalizationError(
+            unsupported[0], args[unsupported[0]],
+            f"{tool_name} no admite ese filtro; admite: "
+            f"{', '.join(EXPLORATORY_FILTERS[tool_name])}.",
+        )
+    return out

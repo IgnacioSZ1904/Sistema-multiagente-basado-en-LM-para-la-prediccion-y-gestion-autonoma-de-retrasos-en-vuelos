@@ -155,3 +155,34 @@ def test_cascada_se_sigue_ejecutando_en_codigo(state_fresh, sample_flight_contex
             state_fresh, intent="vuelo", flight_context=sample_flight_context, user_query="AA Chicago-Denver",
         ))
     assert "cascade_risk_context" in result["analytics_result"]
+
+
+def test_encadenada_termina_tras_dos_turnos_sin_errores(state_fresh):
+    # B23: sin turno de cierre una vez hechos los dos pasos.
+    base_llm, react_llm = _llm_with([
+        _calls(("get_top_delay_airlines", {"limit": 5})),
+        _calls(("get_delay_by_month", {"airline": "UA"})),
+    ])
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        result = module.analytical_agent(_state(
+            state_fresh, intent="general", chained=True,
+            user_query="¿Qué aerolíneas tienen más retraso y qué tal va la peor en diciembre?",
+        ))
+    assert react_llm.invoke.call_count == 2
+    assert result["analytics_result"]["filtered_results"][0]["filters"] == {"airline": "UA"}
+
+
+def test_encadenada_con_filtro_no_admitido_corrige_en_otro_turno(state_fresh):
+    base_llm, react_llm = _llm_with([
+        _calls(("get_top_delay_airlines", {"limit": 5})),
+        _calls(("get_delay_by_month", {"month": 12})),
+        _calls(("get_delay_by_month", {"airline": "UA"})),
+    ])
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        result = module.analytical_agent(_state(
+            state_fresh, intent="general", chained=True,
+            user_query="¿Qué aerolíneas tienen más retraso y qué tal va la peor en diciembre?",
+        ))
+    assert react_llm.invoke.call_count == 3
+    assert "delay_by_month" not in result["analytics_result"]
+    assert result["analytics_result"]["filtered_results"][0]["filters"] == {"airline": "UA"}

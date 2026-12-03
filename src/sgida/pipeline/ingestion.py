@@ -119,6 +119,33 @@ AGGREGATES = {
           AND CRSDepTime BETWEEN 0 AND 2359
         GROUP BY hour
     """,
+    # B23-filtros-tools-exploratorias: una fila por aerolínea, origen,
+    # destino, mes y hora de salida programada. Las 6 tools exploratorias
+    # suman sobre ella con filtros opcionales. `hour` es NULL si CRSDepTime
+    # no es una hora válida (igual que agg_hour, que descarta esas filas).
+    "agg_cube": """
+        SELECT
+            Marketing_Airline_Network                               AS airline,
+            OriginCityName                                          AS origin,
+            DestCityName                                            AS destination,
+            Month                                                   AS month,
+            CASE WHEN CRSDepTime BETWEEN 0 AND 2359
+                 THEN CRSDepTime // 100 END                         AS hour,
+            COUNT(*)                                                AS n_flights,
+            SUM(DepDelayMinutes)                                    AS dep_delay_sum,
+            COUNT(DepDelayMinutes)                                  AS n_dep,
+            COUNT(*) FILTER (WHERE DepDelayMinutes > $threshold)    AS n_dep_delayed,
+            SUM(ArrDelayMinutes)                                    AS arr_delay_sum,
+            COUNT(ArrDelayMinutes)                                  AS n_arr,
+            COUNT(*) FILTER (WHERE ArrDelayMinutes > $threshold)    AS n_arr_delayed,
+            SUM(CarrierDelay)                                       AS carrier,
+            SUM(WeatherDelay)                                       AS weather,
+            SUM(NASDelay)                                           AS nas,
+            SUM(SecurityDelay)                                      AS security,
+            SUM(LateAircraftDelay)                                  AS late_aircraft
+        FROM flights
+        GROUP BY ALL
+    """,
     # get_delay_causes_breakdown (una sola fila)
     "agg_causes": """
         SELECT

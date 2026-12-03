@@ -29,7 +29,9 @@ Recibes la consulta y, si existen: `analytics_result` (análisis), \
 - `error`: di que no se pudo completar, sin tecnicismos internos \
   (funciones, excepciones).
 - `analytics_result`: destaca el hallazgo principal, sin enumerar todos \
-  los números.
+  los números. Responde a cada parte de la consulta: `filtered_results` \
+  trae datos solo de sus `filters` (p. ej. una aerolínea); si un \
+  resultado trae `error`, di que no hay datos suficientes.
 - `delay_prediction`: en una frase, retraso esperado (min), \
   **probabilidad de llegar con más de 15 min de retraso** \
   (`disruption_probability`, en %), si es disrupción y causa principal. \

@@ -34,6 +34,7 @@ from sgida.graph.state import FlightContext
 from sgida.prompts.intent_prompt import INTENT_SYSTEM_PROMPT
 from sgida.tools.normalization import (
     NormalizationError,
+    looks_chained,
     months_named,
     normalize_tool_args,
     parse_time,
@@ -146,11 +147,17 @@ def classify_intent(query: str, raise_errors: bool = False) -> Optional[IntentRe
     flight_context = (
         _build_flight_context(output, query, notes) if output.intent == INTENT_FLIGHT else None
     )
+    chained = bool(output.chained)
+    if output.intent == "general" and not chained and looks_chained(query):
+        # Red de seguridad (B23): el LLM no siempre marca las encadenadas.
+        chained = True
+        notes.append("encadenada detectada por reglas")
     logger.info(
-        "Clasificador de intención -> %s en %.0f ms%s | vuelo=%s | %s",
-        output.intent, elapsed_ms, tokens, flight_context or "—", output.reason,
+        "Clasificador de intención -> %s%s en %.0f ms%s | vuelo=%s | %s",
+        output.intent, " (encadenada)" if chained else "", elapsed_ms, tokens,
+        flight_context or "—", output.reason,
     )
     if notes:
         logger.info("Clasificador de intención: %s", "; ".join(notes))
     return IntentResult(intent=output.intent, flight_context=flight_context, notes=notes,
-                        chained=bool(output.chained))
+                        chained=chained)

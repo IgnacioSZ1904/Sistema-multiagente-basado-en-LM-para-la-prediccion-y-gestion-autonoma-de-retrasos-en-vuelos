@@ -28,7 +28,9 @@ Herramientas disponibles:
 - EXPLORATORIAS (patrones generales, sin vuelo concreto):
   `get_top_delay_airports`, `get_top_delay_airlines`, \
   `get_top_delay_routes`, `get_delay_by_month`, `get_delay_by_hour`, \
-  `get_delay_causes_breakdown`.
+  `get_delay_causes_breakdown`. Admiten filtros opcionales (aerolínea, \
+  aeropuerto de origen, mes, hora): úsalos para la segunda parte de una \
+  consulta encadenada, con el valor que dio la primera.
 - DE VUELO O RUTA CONCRETA (si la consulta trae al menos aerolínea + \
   origen + destino, o se te proporciona un `flight_context`): \
   `get_flight_historical_stats` (estadísticas agregadas del vuelo, o de \

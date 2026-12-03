@@ -50,6 +50,7 @@ ORIGINAL = {
                                       THEN 1 ELSE 0 END) / COUNT(*), 2) AS pct_delayed
         FROM flights WHERE DepDelayMinutes IS NOT NULL
         GROUP BY OriginCityName
+        HAVING COUNT(*) > 100  -- B23: mínimo en los rankings sin filtros
     """,
     "airlines": """
         SELECT Marketing_Airline_Network AS airline,
@@ -59,6 +60,7 @@ ORIGINAL = {
                                       THEN 1 ELSE 0 END) / COUNT(*), 2) AS pct_delayed
         FROM flights WHERE ArrDelayMinutes IS NOT NULL
         GROUP BY Marketing_Airline_Network
+        HAVING COUNT(*) > 100  -- B23
     """,
     "routes": """
         SELECT OriginCityName AS origin, DestCityName AS destination,

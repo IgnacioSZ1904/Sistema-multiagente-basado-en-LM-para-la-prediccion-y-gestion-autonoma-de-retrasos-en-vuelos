@@ -71,6 +71,8 @@ uv run sgida-ingest
 
 `sort_parquet.py` reordena el Parquet por ciudad de origen y mes, para que las consultas de un vuelo concreto lean solo los bloques que necesitan (de ~750 ms a ~30 ms). `sgida-ingest` lo valida y construye `data/analytical_db.duckdb` (~2 MB): una vista `flights` sobre el Parquet, sin copiarlo, y tablas agregadas para las consultas generales (de 70-300 ms a 1-3 ms). Ver `docs/features/B4-datos-vista-agregados/`. Es un paso único: solo hace falta repetirlo si cambia el dataset o se mueve el proyecto de carpeta (la vista guarda la ruta absoluta del Parquet).
 
+Desde B23 hay además una tabla `agg_cube` (por aerolínea, origen, destino, mes y hora) con la que las tools exploratorias admiten filtros opcionales: «horas con más retraso en Atlanta», «la peor aerolínea en diciembre». Si tu BD es anterior, regenérala con `uv run sgida-ingest`; la API avisa en el log si falta la tabla.
+
 El modelo predictivo de retrasos **ya viene entrenado** en `models/delay_model.joblib`: no hace falta entrenar para usar la API. Cómo se entrenó, sus métricas y sus límites están en `docs/model_card.md`.
 
 Para reentrenarlo (opcional; solo si cambia el dataset o se quieren probar otros parámetros):
