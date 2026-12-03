@@ -122,7 +122,8 @@ def run_intent(query: str) -> dict[str, Any]:
     from sgida.agents.intent_classifier import classify_intent
 
     result = classify_intent(query, raise_errors=True)
-    state = {"intent": result.intent, "flight_context": result.flight_context} if result else {}
+    state = ({"intent": result.intent, "flight_context": result.flight_context, "chained": result.chained}
+             if result else {})
     return {"path": ["supervisor"], "final_response": "", "state": state, "degraded": False}
 
 
@@ -164,6 +165,7 @@ def execute_case(case: dict[str, Any], stage: str, counter: TokenCounter,
         "id": case["id"],
         "stage": stage,
         "intent": state.get("intent"),
+        "chained": state.get("chained"),
         "flight_context": state.get("flight_context"),
         "is_disruption": prediction.get("is_disruption") if prediction else None,
         "path": out["path"],

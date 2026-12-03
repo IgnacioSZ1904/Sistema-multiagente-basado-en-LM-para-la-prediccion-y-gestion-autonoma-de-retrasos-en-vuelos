@@ -42,15 +42,9 @@ from sgida.tools.normalization import parse_month, parse_time
 
 @tool
 def get_top_delay_airports(limit: int = 10) -> str:
-    """
-    Devuelve los aeropuertos de origen con mayor retraso medio en salida.
-
-    Args:
-        limit: Número de aeropuertos a devolver (por defecto 10).
-
-    Returns:
-        JSON con campos: origin, avg_dep_delay_min, total_flights, pct_delayed.
-    """
+    """Aeropuertos de origen con más retraso medio en salida. limit: cuántos (10)."""
+    # Devuelve JSON: origin, avg_dep_delay_min, total_flights, pct_delayed.
+    # (B16: el docstring es lo que ve el LLM; las notas van en comentarios.)
     sql = """
         SELECT
             origin,
@@ -66,15 +60,8 @@ def get_top_delay_airports(limit: int = 10) -> str:
 
 @tool
 def get_top_delay_airlines(limit: int = 10) -> str:
-    """
-    Devuelve las aerolíneas con mayor retraso medio en llegada.
-
-    Args:
-        limit: Número de aerolíneas a devolver (por defecto 10).
-
-    Returns:
-        JSON con campos: airline, avg_arr_delay_min, total_flights, pct_delayed.
-    """
+    """Aerolíneas con más retraso medio en llegada. limit: cuántas (10)."""
+    # Devuelve JSON: airline, avg_arr_delay_min, total_flights, pct_delayed.
     sql = """
         SELECT
             airline,
@@ -90,15 +77,8 @@ def get_top_delay_airlines(limit: int = 10) -> str:
 
 @tool
 def get_top_delay_routes(limit: int = 10) -> str:
-    """
-    Devuelve las rutas origen-destino con mayor retraso medio en llegada.
-
-    Args:
-        limit: Número de rutas a devolver (por defecto 10).
-
-    Returns:
-        JSON con campos: origin, destination, avg_arr_delay_min, total_flights.
-    """
+    """Rutas origen-destino con más retraso medio en llegada. limit: cuántas (10)."""
+    # Devuelve JSON: origin, destination, avg_arr_delay_min, total_flights.
     sql = """
         SELECT
             origin,
@@ -115,12 +95,8 @@ def get_top_delay_routes(limit: int = 10) -> str:
 
 @tool
 def get_delay_by_month() -> str:
-    """
-    Devuelve el retraso medio en llegada agrupado por mes (1-12).
-
-    Returns:
-        JSON con campos: month, avg_arr_delay_min, total_flights.
-    """
+    """Retraso medio en llegada por mes (1-12)."""
+    # Devuelve JSON: month, avg_arr_delay_min, total_flights.
     sql = """
         SELECT
             month,
@@ -134,14 +110,9 @@ def get_delay_by_month() -> str:
 
 @tool
 def get_delay_by_hour() -> str:
-    """
-    Devuelve el retraso medio en salida agrupado por franja horaria (0-23).
-
-    La hora se extrae de CRSDepTime (formato HHMM, ej. 830 → hora 8).
-
-    Returns:
-        JSON con campos: hour, avg_dep_delay_min, total_flights.
-    """
+    """Retraso medio en salida por hora programada (0-23)."""
+    # La hora sale de CRSDepTime (HHMM, ej. 830 → hora 8).
+    # Devuelve JSON: hour, avg_dep_delay_min, total_flights.
     sql = """
         SELECT
             hour,
@@ -155,15 +126,8 @@ def get_delay_by_hour() -> str:
 
 @tool
 def get_delay_causes_breakdown() -> str:
-    """
-    Devuelve el porcentaje de minutos de retraso atribuido a cada causa.
-
-    Causas: carrier, weather, nas (National Airspace System),
-            security, late_aircraft.
-
-    Returns:
-        JSON con campos: cause, total_minutes, pct.
-    """
+    """Porcentaje de minutos de retraso por causa (carrier, weather, nas, security, late_aircraft)."""
+    # nas = National Airspace System. Devuelve JSON: cause, total_minutes, pct.
     sql = """
         WITH totals AS (
             SELECT carrier, weather, nas, security, late_aircraft
@@ -203,32 +167,18 @@ def get_flight_historical_stats(
     scheduled_dep: Optional[str] = None,
 ) -> str:
     """
-    Devuelve estadísticas históricas agregadas para un vuelo concreto.
-
-    Datos puramente factuales (sin interpretación): retraso medio histórico
-    y causa dominante para vuelos con las mismas características (aerolínea,
-    ruta, mes y franja horaria similar). La interpretación (si constituye
-    una disrupción, nivel de confianza, etc.) se calcula después, de forma
-    determinista, a partir de estos hechos.
-
-    Si faltan `month` o `scheduled_dep` (la consulta no los da), agrega
-    toda la ruta de esa aerolínea en lugar de inventarlos (evolutivo
-    B15-normalizar-entradas): `scope` vale "ruta" en ese caso y "vuelo"
-    cuando están los cinco datos.
-
-    Args:
-        airline:       Código de aerolínea (ej. "AA") o nombre ("American Airlines").
-        origin:        Ciudad de origen en formato "Ciudad, ST" (ej. "New York, NY")
-                       o código IATA (ej. "JFK").
-        destination:   Ciudad de destino, mismo formato que origin.
-        month:         Mes del vuelo (1-12). Omitir si la consulta no lo indica.
-        scheduled_dep: Hora de salida programada "HH:MM" (ej. "08:30").
-                       Omitir si la consulta no la indica.
-
-    Returns:
-        JSON con campos: scope, avg_dep_delay_min, avg_arr_delay_min,
-        pct_over_threshold, sample_size, dominant_delay_cause.
+    Histórico de retrasos de un vuelo (aerolínea, ruta, mes y hora) o de
+    toda la ruta de la aerolínea si faltan mes u hora.
+    airline: código ("AA") o nombre. origin/destination: "Ciudad, ST" o IATA.
+    month: 1-12. scheduled_dep: "HH:MM". Omite month/scheduled_dep si la
+    consulta no los da.
     """
+    # Datos factuales: retraso medio y causa dominante de vuelos parecidos.
+    # La interpretación (disrupción, confianza) se calcula después en código.
+    # Sin mes u hora agrega toda la ruta en vez de inventarlos (B15):
+    # `scope` = "ruta"; con los cinco datos, "vuelo".
+    # Devuelve JSON: scope, avg_dep_delay_min, avg_arr_delay_min,
+    # pct_over_threshold, sample_size, dominant_delay_cause.
     # El agente ya entrega los argumentos normalizados (ver
     # sgida.tools.normalization); se vuelve a convertir aquí para que la
     # tool sea robusta también si se invoca directamente.
@@ -381,8 +331,14 @@ EXPLORATORY_TOOLS = [
 # Un vuelo o ruta concretos.
 FLIGHT_TOOLS = [
     get_flight_historical_stats,
-    get_cascade_risk_context,
 ]
-# Todas: las que ve el analítico si no se sabe la intención (evolutivo
+# Todas las que ve el LLM si no se sabe la intención (evolutivo
 # B11-supervisor-hibrido: con intención "general" solo ve EXPLORATORY_TOOLS).
 ANALYTICAL_TOOLS = EXPLORATORY_TOOLS + FLIGHT_TOOLS
+# Tools que el analítico ejecuta en código, sin que las vea el LLM
+# (B16-reducir-tokens): el contexto de cascada se pide siempre que hay un
+# vuelo concreto (`_ensure_cascade_risk_context`), así que ofrecerla al
+# LLM solo costaba ~330 tokens por turno.
+CODE_ONLY_TOOLS = [
+    get_cascade_risk_context,
+]

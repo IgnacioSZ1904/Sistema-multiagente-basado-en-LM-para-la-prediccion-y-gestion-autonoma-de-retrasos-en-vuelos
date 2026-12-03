@@ -28,6 +28,7 @@ _COLUMNS = [
     ("no_invention", "No inventa"),
     ("flight_specific_ok", "Vuelo vs. general"),
     ("intent_ok", "Intención"),
+    ("chained_ok", "Encadenada"),
     ("disruption_ok", "Disrupción"),
     ("route_ok", "Ruta"),
     ("faithful", "Fidelidad"),
@@ -35,7 +36,7 @@ _COLUMNS = [
     ("error", "Errores"),
     ("degraded", "Degradado"),
 ]
-_FAILURE_KEYS = ("extraction_exact", "no_invention", "flight_specific_ok", "intent_ok", "disruption_ok",
+_FAILURE_KEYS = ("extraction_exact", "no_invention", "flight_specific_ok", "intent_ok", "chained_ok", "disruption_ok",
                  "route_ok", "faithful", "security_ok")
 
 

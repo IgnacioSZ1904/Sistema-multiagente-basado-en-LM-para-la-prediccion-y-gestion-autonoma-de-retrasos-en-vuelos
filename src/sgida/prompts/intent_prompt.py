@@ -41,5 +41,9 @@ código IATA (ej. "DFW").
 día.
 - scheduled_dep: hora de salida "HH:MM" en 24 h (ej. "07:00", "20:00").
 
+chained: true solo si hay que conocer un resultado para poder hacer la \
+siguiente consulta (ej. "las rutas con más retraso y cómo le va a Delta \
+en la peor"). Pedir varias cosas independientes no es encadenar.
+
 reason: una frase corta con el motivo de la clasificación.
 """

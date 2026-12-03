@@ -48,6 +48,7 @@ class TestFirstPass:
         _with_classifier(monkeypatch, IntentResult(intent="general"))
         update = module.supervisor(state_fresh)
         assert update["intent"] == "general"
+        assert update["chained"] is False  # B16
         assert update["next_agent"] == "analytical_agent"
         assert "flight_context" not in update
 

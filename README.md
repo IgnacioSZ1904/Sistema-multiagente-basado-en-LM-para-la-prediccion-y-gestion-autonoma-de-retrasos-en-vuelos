@@ -143,14 +143,14 @@ uv run pytest --cov=sgida --cov-report=term
 
 ### 7. Evaluar la calidad del LLM (eval set)
 
-Los tests simulan el LLM; para medir el modelo real hay un eval set de 50 consultas (`evals/dataset.jsonl`) y el comando `sgida-eval`, que puntúa con métricas deterministas y registra cada ejecución en MLflow (experimento `sgida-eval`). Gasta cuota de Groq, así que no va en CI.
+Los tests simulan el LLM; para medir el modelo real hay un eval set de 53 consultas (`evals/dataset.jsonl`: las 50 de B10 y 3 encadenadas de B16) y el comando `sgida-eval`, que puntúa con métricas deterministas y registra cada ejecución en MLflow (experimento `sgida-eval`). Gasta cuota de Groq, así que no va en CI.
 
 ```powershell
 uv run sgida-eval gold                                              # is_disruption esperado, con el modelo ML
-uv run sgida-eval run --model openai/gpt-oss-120b --stage extraction  # solo el agente analítico (50 consultas)
+uv run sgida-eval run --model openai/gpt-oss-120b --stage extraction  # solo el agente analítico (53 consultas)
 uv run sgida-eval run --model openai/gpt-oss-120b --stage full        # grafo completo (20 consultas)
 uv run sgida-eval run --model qwen3:1.7b --provider ollama --stage full
-uv run sgida-eval run --model openai/gpt-oss-120b --stage intent     # solo el clasificador del supervisor (50 consultas)
+uv run sgida-eval run --model openai/gpt-oss-120b --stage intent     # solo el clasificador del supervisor (53 consultas)
 uv run sgida-eval report                                            # escribe docs/evaluacion.md
 ```
 
@@ -161,6 +161,8 @@ Opciones de `run`:
 - `--dataset formatos`: usa los 15 casos de `evals/dataset_formatos.jsonl`, con códigos IATA, nombres comerciales y horas como «11 PM».
 
 La etapa `intent` (B11) mide si el supervisor clasifica bien cada consulta (columna «Intención» del informe) y el vuelo que extrae, con una sola llamada LLM por consulta.
+
+Ahorro de tokens (B16): si el supervisor ve que la consulta no encadena consultas (columna «Encadenada»), el analítico no repite la llamada al LLM tras ejecutar las tools. Además, la tool de cascada solo se llama en código, las descripciones de las tools y el prompt de comunicación son más cortos y comunicación recibe el estado en JSON compacto. `tests/unit/test_prompt_sizes.py` avisa si los prompts vuelven a crecer.
 
 ### 8. Normalización de las entradas de las tools
 

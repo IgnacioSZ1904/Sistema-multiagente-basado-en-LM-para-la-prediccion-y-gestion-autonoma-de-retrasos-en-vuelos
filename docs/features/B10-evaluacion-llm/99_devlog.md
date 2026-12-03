@@ -156,3 +156,5 @@ Fallos de qwen con B15:
 
 Conclusiones escritas en `docs/evaluacion.md`, debajo del marcador, así que `sgida-eval report` las conserva.
 
+
+**03-12-2026: B10 cerrado.** Ignacio da el OK a las conclusiones y al dataset. Las siguientes mediciones (B11, B16 y el resto) se hacen con la `full` final, con todos los evolutivos aplicados.

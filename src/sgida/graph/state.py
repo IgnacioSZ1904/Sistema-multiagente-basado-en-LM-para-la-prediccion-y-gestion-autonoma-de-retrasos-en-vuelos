@@ -214,6 +214,10 @@ class AnalyticsResult(TypedDict, total=False):
     route_historical_stats: dict
     # Igual que flight_historical_stats pero sin mes u hora (scope "ruta"):
     # consulta parcial, no alimenta la predicción (B15-normalizar-entradas).
+    other_route_stats: list[dict]
+    # Rutas consultadas antes de la de `route_historical_stats` en la misma
+    # consulta (encadenadas, B16). Cada estadística lleva su aerolínea, origen
+    # y destino.
     cascade_risk_context: list[CascadeRiskFlight]
     tools_used: list[str]
 
@@ -227,7 +231,7 @@ class SGIDAState(TypedDict):
     Estado compartido entre todos los nodos del grafo LangGraph.
 
     Convenciones de escritura:
-    - Solo el supervisor escribe en `intent`, `next_agent` e `iteration`
+    - Solo el supervisor escribe en `intent`, `chained`, `next_agent` e `iteration`
       (y en `flight_context` cuando su clasificador extrae el vuelo).
     - Solo el agente analítico escribe en `analytics_result` y `delay_prediction`.
     - Solo el agente de disrupciones escribe en `disruption_proposal`.
@@ -266,6 +270,12 @@ class SGIDAState(TypedDict):
     # "fuera_de_dominio". None si no se clasificó (SUPERVISOR_MODE=
     # "deterministic" o el clasificador falló): el grafo sigue entonces el
     # flujo determinista de siempre.
+
+    chained: Optional[bool]
+    # True si la consulta encadena consultas (el resultado de una decide la
+    # siguiente), según el clasificador (evolutivo B16-reducir-tokens). El
+    # analítico solo hace más de un turno ReAct si es True, si hubo errores
+    # o si no hay clasificación (None).
 
     next_agent: str
     # Nombre del próximo nodo al que debe saltar el supervisor.
@@ -332,6 +342,7 @@ def initial_state(user_query: str, optimization_criterion: Optional[str] = None)
         flight_context=None,
         optimization_criterion=optimization_criterion or Settings.DEFAULT_OPTIMIZATION_CRITERION,
         intent=None,
+        chained=None,
         next_agent="supervisor",
         iteration=0,
         analytics_result=None,
@@ -340,4 +351,4 @@ def initial_state(user_query: str, optimization_criterion: Optional[str] = None)
         final_response=None,
         draft_notifications=[],
         error=None,
-    )
+    )

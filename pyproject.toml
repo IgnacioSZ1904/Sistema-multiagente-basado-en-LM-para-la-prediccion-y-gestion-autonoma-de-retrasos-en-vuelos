@@ -82,6 +82,8 @@ select = ["E4", "E7", "E9", "F"]
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Fija el valor futuro y quita el aviso de pytest-asyncio (B16).
+asyncio_default_fixture_loop_scope = "function"
 python_files = ["test_*.py"]
 markers = [
     "requires_db: usa la base de datos de prueba construida desde tests/fixtures (ver tests/conftest.py)",

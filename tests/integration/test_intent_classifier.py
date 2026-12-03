@@ -125,3 +125,11 @@ def test_mes_correcto_con_nombre_se_acepta():
                      month="8", scheduled_dep="12:00"),
     )
     assert result.flight_context["month"] == 8
+
+
+def test_chained_se_propaga_al_resultado():
+    # B16: el clasificador marca las consultas encadenadas.
+    result = _classify("Las rutas con más retraso y cómo le va a Delta en la peor",
+                       IntentOutput(intent="general", chained=True))
+    assert result.chained is True
+    assert _classify("¿Qué aerolíneas se retrasan más?", IntentOutput(intent="general")).chained is False

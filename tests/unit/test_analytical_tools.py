@@ -22,6 +22,7 @@ import pytest
 
 from sgida.tools.analytical_tools import (
     ANALYTICAL_TOOLS,
+    CODE_ONLY_TOOLS,
     EXPLORATORY_TOOLS,
     FLIGHT_TOOLS,
     get_cascade_risk_context,
@@ -41,12 +42,14 @@ pytestmark = pytest.mark.requires_db
 class TestAnalyticalToolsRegistry:
     """Verifica que ANALYTICAL_TOOLS expone las herramientas esperadas."""
 
-    def test_exports_exactly_eight_tools(self):
-        assert len(ANALYTICAL_TOOLS) == 8
+    def test_llm_sees_seven_tools(self):
+        # B16: la de cascada ya no la ve el LLM (se llama en código).
+        assert len(ANALYTICAL_TOOLS) == 7
 
     def test_split_by_intent_covers_all_tools(self):
         # B11: la intención "general" solo ve las exploratorias.
-        assert [t.name for t in FLIGHT_TOOLS] == ["get_flight_historical_stats", "get_cascade_risk_context"]
+        assert [t.name for t in FLIGHT_TOOLS] == ["get_flight_historical_stats"]
+        assert [t.name for t in CODE_ONLY_TOOLS] == ["get_cascade_risk_context"]
         assert len(EXPLORATORY_TOOLS) == 6
         assert ANALYTICAL_TOOLS == EXPLORATORY_TOOLS + FLIGHT_TOOLS
 

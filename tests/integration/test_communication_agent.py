@@ -221,3 +221,11 @@ class TestCommunicationAgentErrorHandling:
         context = _build_context_block(_copy_state(state_fresh))
         assert isinstance(context, str)
         assert "Consulta original" in context
+
+
+def test_compact_quita_nulos_y_redondea():
+    # B16: contexto compacto para el LLM de comunicación.
+    from sgida.agents.communication_agent import _compact
+
+    data = {"a": 71.1666, "b": None, "c": [], "d": {"e": "", "f": 0, "g": [1.005, None]}, "h": False}
+    assert _compact(data) == '{"a":71.17,"d":{"f":0,"g":[1.0]},"h":false}'

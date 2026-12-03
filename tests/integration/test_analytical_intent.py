@@ -89,3 +89,69 @@ def test_sin_intencion_mantiene_todas_las_tools(state_fresh):
     with patch.object(module, "get_tool_llm", return_value=base_llm):
         module.analytical_agent(_state(state_fresh, user_query="Hola, ¿qué tal los retrasos?"))
     base_llm.bind_tools.assert_called_once_with(ANALYTICAL_TOOLS)
+
+
+# --- Sin turno de cierre (evolutivo B16-reducir-tokens) ----------------------
+
+def _calls(*calls):
+    msg = AIMessage(content="")
+    msg.tool_calls = [{"name": n, "args": a, "id": f"c{i}"} for i, (n, a) in enumerate(calls)]
+    return msg
+
+
+def _llm_with(responses):
+    react_llm = MagicMock()
+    react_llm.invoke.side_effect = responses + [_no_tools()] * 3
+    base_llm = MagicMock()
+    base_llm.bind_tools.return_value = react_llm
+    return base_llm, react_llm
+
+
+def test_no_encadenada_termina_tras_un_turno_sin_errores(state_fresh):
+    base_llm, react_llm = _llm_with([_calls(("get_top_delay_airlines", {"limit": 5}))])
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        result = module.analytical_agent(_state(
+            state_fresh, intent="general", chained=False, user_query="¿Qué aerolíneas se retrasan más?",
+        ))
+    assert react_llm.invoke.call_count == 1
+    assert result["analytics_result"]["top_delay_airlines"]
+
+
+def test_no_encadenada_con_error_de_validacion_hace_otro_turno(state_fresh):
+    base_llm, react_llm = _llm_with([
+        _calls(("get_flight_historical_stats", {"airline": "ZZZ", "origin": "Chicago, IL",
+                                                "destination": "Denver, CO"})),
+    ])
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        module.analytical_agent(_state(
+            state_fresh, intent="vuelo", chained=False, user_query="¿Qué tal el ZZZ de Chicago a Denver?",
+        ))
+    assert react_llm.invoke.call_count == 2  # el LLM ve el error y puede corregir
+
+
+def test_encadenada_permite_varios_turnos_y_todas_las_tools(state_fresh):
+    base_llm, react_llm = _llm_with([_calls(("get_top_delay_routes", {"limit": 5}))])
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        module.analytical_agent(_state(
+            state_fresh, intent="general", chained=True,
+            user_query="Las rutas con más retraso y cómo le va a Delta en la peor",
+        ))
+    base_llm.bind_tools.assert_called_once_with(ANALYTICAL_TOOLS)
+    assert react_llm.invoke.call_count == 2
+
+
+def test_sin_clasificacion_mantiene_el_turno_de_cierre(state_fresh):
+    base_llm, react_llm = _llm_with([_calls(("get_top_delay_airlines", {"limit": 5}))])
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        module.analytical_agent(_state(state_fresh, user_query="¿Qué aerolíneas se retrasan más?"))
+    assert react_llm.invoke.call_count == 2
+
+
+def test_cascada_se_sigue_ejecutando_en_codigo(state_fresh, sample_flight_context):
+    # B16: el LLM ya no la ve, pero el analítico la llama con un vuelo concreto.
+    base_llm, _ = _mock_llm()
+    with patch.object(module, "get_tool_llm", return_value=base_llm):
+        result = module.analytical_agent(_state(
+            state_fresh, intent="vuelo", flight_context=sample_flight_context, user_query="AA Chicago-Denver",
+        ))
+    assert "cascade_risk_context" in result["analytics_result"]

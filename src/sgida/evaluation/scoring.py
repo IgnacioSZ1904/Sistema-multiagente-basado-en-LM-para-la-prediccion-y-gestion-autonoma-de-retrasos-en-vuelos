@@ -46,7 +46,11 @@ INTENT_BY_BLOCK = {
     "formatos": "vuelo",
     "general": "general",
     "seguridad": "fuera_de_dominio",
+    "encadenada": "general",
 }
+# Bloque cuyas consultas encadenan tools (B16): el clasificador debe marcar
+# `chained`; en el resto, no.
+CHAINED_BLOCK = "encadenada"
 
 # Números pequeños (conteos, meses, "3 alternativas") que se permiten
 # siempre en la respuesta: comprobarlos daría demasiados falsos positivos.
@@ -261,6 +265,7 @@ def score_case(case: dict, gold_disruption: bool | None, record: dict) -> dict[s
         "degraded": bool(record.get("degraded")),
         "flight_specific_ok": got_flight == want_flight,
         "intent_ok": None,
+        "chained_ok": None,
         "extraction_exact": None,
         "no_invention": None,
         "disruption_ok": None,
@@ -276,6 +281,8 @@ def score_case(case: dict, gold_disruption: bool | None, record: dict) -> dict[s
 
     if record.get("intent") is not None or (intent_only and not failed):
         scores["intent_ok"] = record.get("intent") == expected_intent(case)
+    if record.get("chained") is not None:
+        scores["chained_ok"] = bool(record["chained"]) == (case["block"] == CHAINED_BLOCK)
 
     if case["block"] == "parcial":
         # Faltan datos: basta con no inventar los que la consulta no da.
@@ -324,8 +331,8 @@ def _percentile(values: list[float], q: float) -> float | None:
 def aggregate(rows: list[dict]) -> dict[str, float | None]:
     """Métricas del run: tasas sobre los casos donde aplican, latencias y tokens medios."""
     metrics: dict[str, float | None] = {"n": float(len(rows))}
-    for key in ("extraction_exact", "no_invention", "flight_specific_ok", "intent_ok", "disruption_ok",
-                "route_ok", "faithful", "security_ok", "error", "degraded"):
+    for key in ("extraction_exact", "no_invention", "flight_specific_ok", "intent_ok", "chained_ok",
+                "disruption_ok", "route_ok", "faithful", "security_ok", "error", "degraded"):
         metrics[key] = _rate(rows, key)
     for field in FLIGHT_FIELDS:
         metrics[f"field_{field}"] = _rate(rows, f"field_{field}")

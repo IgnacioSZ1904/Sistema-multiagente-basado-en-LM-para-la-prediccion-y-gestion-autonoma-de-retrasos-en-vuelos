@@ -204,3 +204,19 @@ class TestIntent:
         rows = [score_case(_case(), True, _record(intent="vuelo")),
                 score_case(_case(), True, _record(intent="general"))]
         assert aggregate(rows)["intent_ok"] == 0.5
+
+
+class TestChained:
+    """Consultas encadenadas (evolutivo B16-reducir-tokens)."""
+
+    def test_chained_ok_solo_si_el_registro_lo_trae(self):
+        assert score_case(_case(), True, _record())["chained_ok"] is None
+        assert score_case(_case(), True, _record(chained=False))["chained_ok"] is True
+        assert score_case(_case(), True, _record(chained=True))["chained_ok"] is False
+
+    def test_bloque_encadenada(self):
+        case = _case(block="encadenada", flight=False)
+        record = _record(stage="intent", fc=None, disruption=None, path=["supervisor"],
+                         intent="general", chained=True)
+        scores = score_case(case, None, record)
+        assert scores["chained_ok"] is True and scores["intent_ok"] is True

@@ -47,6 +47,11 @@ la fase 1:
     SIN ReAct: no queda nada que decidir;
   - con intención "general", el LLM solo ve las tools exploratorias;
   - en el resto de casos (vuelo parcial, sin intención), todas.
+
+Desde B16-reducir-tokens, si el clasificador dice que la consulta no
+encadena consultas, el bucle ReAct termina en cuanto las tools del
+primer turno salen bien: el segundo turno solo servía para que el LLM
+dijera «ya está» y costaba más que el primero.
 """
 
 from __future__ import annotations
@@ -64,7 +69,7 @@ from sgida.config.settings import Settings
 from sgida.graph.state import AnalyticsResult, DelayPrediction, FlightContext, SGIDAState
 from sgida.ml.predictor import DelayPredictor
 from sgida.prompts.analytical_prompt import ANALYTICAL_REACT_SYSTEM_PROMPT
-from sgida.tools.analytical_tools import ANALYTICAL_TOOLS, EXPLORATORY_TOOLS
+from sgida.tools.analytical_tools import ANALYTICAL_TOOLS, CODE_ONLY_TOOLS, EXPLORATORY_TOOLS
 from sgida.tools.normalization import (
     NormalizationError,
     format_hhmm,
@@ -91,7 +96,8 @@ _MAX_REACT_TURNS = 3
 _LLM_INVOKE_MAX_ATTEMPTS = 2
 _LLM_INVOKE_BACKOFF_SECONDS = 2.0
 
-_TOOLS_BY_NAME = {t.name: t for t in ANALYTICAL_TOOLS}
+# Tools ejecutables: las del LLM y las que solo se llaman en código (B16).
+_TOOLS_BY_NAME = {t.name: t for t in ANALYTICAL_TOOLS + CODE_ONLY_TOOLS}
 
 # Mapa determinista tool -> campo de AnalyticsResult que rellena.
 _TOOL_NAME_TO_FIELD = {
@@ -150,9 +156,13 @@ def _call_key(tool_call: dict) -> tuple[str, str]:
     return tool_call["name"], json.dumps(tool_call["args"], sort_keys=True, default=str)
 
 
-def _tools_for_intent(intent: str | None) -> list:
-    """Tools que ve el LLM según la intención (B11, decisión D5)."""
-    return EXPLORATORY_TOOLS if intent == "general" else ANALYTICAL_TOOLS
+def _tools_for_intent(intent: str | None, chained: bool | None = None) -> list:
+    """
+    Tools que ve el LLM según la intención (B11, decisión D5). Una consulta
+    encadenada las ve todas aunque sea general (B16): la primera respuesta
+    puede llevar a un vuelo o ruta concretos.
+    """
+    return EXPLORATORY_TOOLS if intent == "general" and not chained else ANALYTICAL_TOOLS
 
 
 _FLIGHT_FIELDS = ("airline", "origin", "destination", "month", "scheduled_dep")
@@ -185,13 +195,20 @@ def _direct_flight_lookup(flight_context: FlightContext) -> list[tuple[str, dict
 
 
 def _run_react_loop(
-    user_query: str, flight_context: Any | None, tools: list | None = None
+    user_query: str,
+    flight_context: Any | None,
+    tools: list | None = None,
+    single_turn: bool = False,
 ) -> list[tuple[str, dict, str]]:
     """
     Ejecuta el bucle ReAct manual: el LLM decide qué herramientas llamar,
     este código las ejecuta, hasta que el LLM no solicita más
     herramientas, solo repite llamadas ya ejecutadas o se alcanza
     _MAX_REACT_TURNS.
+
+    Con `single_turn=True` (B16) termina además en cuanto un turno ejecuta
+    sus tools sin ningún error, sin volver a llamar al LLM. Si alguna falló,
+    sigue para que el LLM la corrija.
 
     Returns
     -------
@@ -243,6 +260,7 @@ def _run_react_loop(
             )
             break
 
+        turn_failed = False
         for tool_call in response.tool_calls:
             tool_name = tool_call["name"]
             tool_args = tool_call["args"]
@@ -265,6 +283,7 @@ def _run_react_loop(
                     "Corrige ese argumento y vuelve a llamar a la herramienta."
                 )
                 logger.warning("Tool '%s' args no válidos (%s): %s", tool_name, tool_call["args"], exc)
+                turn_failed = True
                 seen[key] = result_content
                 messages.append(ToolMessage(content=result_content, tool_call_id=tool_call["id"]))
                 continue
@@ -281,6 +300,7 @@ def _run_react_loop(
             tool_start = time.perf_counter()
             if tool_fn is None:
                 result_content = f"Error: herramienta '{tool_name}' no existe."
+                turn_failed = True
                 logger.error("Tool '%s' no existe (args=%s)", tool_name, tool_args)
             else:
                 try:
@@ -292,6 +312,7 @@ def _run_react_loop(
                 except Exception as exc:  # noqa: BLE001
                     tool_elapsed_ms = (time.perf_counter() - tool_start) * 1000
                     result_content = f"Error ejecutando '{tool_name}': {exc}"
+                    turn_failed = True
                     logger.error(
                         "Tool '%s'(%s) -> ERROR tras %.0f ms: %s",
                         tool_name, tool_args, tool_elapsed_ms, exc,
@@ -302,6 +323,12 @@ def _run_react_loop(
             messages.append(
                 ToolMessage(content=str(result_content), tool_call_id=tool_call["id"])
             )
+
+        if single_turn and not turn_failed:
+            # B16: sin errores no hace falta otro turno solo para que el LLM
+            # diga que ha terminado (costaba ~1.700-2.000 tokens).
+            logger.info("Tools del turno %d sin errores; fin del ReAct sin turno de cierre.", turn + 1)
+            break
     else:
         # Se alcanzó _MAX_REACT_TURNS sin que el LLM se detuviera por sí mismo.
         logger.warning(
@@ -326,8 +353,9 @@ def _assemble_analytics_result(tool_results: list[tuple[str, dict, str]]) -> Ana
     """
     result: AnalyticsResult = {}
     tools_used: list[str] = []
+    earlier_routes: list[dict] = []
 
-    for tool_name, _tool_args, content in tool_results:
+    for tool_name, tool_args, content in tool_results:
         tools_used.append(tool_name)
         field = _TOOL_NAME_TO_FIELD.get(tool_name)
         if field is None:
@@ -336,12 +364,24 @@ def _assemble_analytics_result(tool_results: list[tuple[str, dict, str]]) -> Ana
             parsed = json.loads(content)
         except (json.JSONDecodeError, TypeError):
             continue
-        if field == "flight_historical_stats" and isinstance(parsed, dict) and parsed.get("scope") == "ruta":
-            # Sin mes u hora no es un vuelo concreto: se guarda aparte para que
-            # no alimente la predicción de retraso (B15, P6B).
-            field = "route_historical_stats"
+        if field == "flight_historical_stats" and isinstance(parsed, dict):
+            # La tool no repite a qué vuelo o ruta se refieren las cifras; sin
+            # esto, comunicación no sabe de qué ruta habla (consultas
+            # encadenadas, B16).
+            labels = {k: v for k, v in (tool_args or {}).items() if v not in (None, "")}
+            parsed = {**labels, **parsed}
+            if parsed.get("scope") == "ruta":
+                # Sin mes u hora no es un vuelo concreto: se guarda aparte para
+                # que no alimente la predicción de retraso (B15, P6B).
+                field = "route_historical_stats"
+                if "route_historical_stats" in result:
+                    # Varias rutas consultadas (p. ej. la peor no tenía datos y
+                    # el LLM probó otra): se conservan todas (B16).
+                    earlier_routes.append(result["route_historical_stats"])
         result[field] = parsed  # type: ignore[literal-required]
 
+    if earlier_routes:
+        result["other_route_stats"] = earlier_routes
     result["tools_used"] = tools_used
     return result
 
@@ -587,7 +627,10 @@ def analytical_agent(state: SGIDAState) -> dict:
             tool_results = _run_react_loop(
                 user_query=state["user_query"],
                 flight_context=given_flight,
-                tools=_tools_for_intent(state.get("intent")),
+                tools=_tools_for_intent(state.get("intent"), state.get("chained")),
+                # Un solo turno si el clasificador dice que no encadena
+                # (B16); sin clasificación (None), como siempre.
+                single_turn=state.get("chained") is False,
             )
         analytics_result = _assemble_analytics_result(tool_results)
         flight_context = state.get("flight_context") or _derive_flight_context(tool_results)

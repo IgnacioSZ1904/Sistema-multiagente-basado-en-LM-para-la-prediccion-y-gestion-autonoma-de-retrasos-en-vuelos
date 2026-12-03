@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
@@ -84,6 +85,27 @@ class CommunicationOutput(BaseModel):
 # Construcción del contexto a partir del estado
 # ---------------------------------------------------------------------------
 
+def _compact_value(value: Any) -> Any:
+    """Quita nulos y vacíos y redondea los decimales a 2 (recursivo)."""
+    if isinstance(value, dict):
+        out = {k: _compact_value(v) for k, v in value.items()}
+        return {k: v for k, v in out.items() if v not in (None, "", [], {})}
+    if isinstance(value, (list, tuple)):
+        return [_compact_value(v) for v in value if v not in (None, "", [], {})]
+    if isinstance(value, float):
+        return round(value, 2)
+    return value
+
+
+def _compact(value: Any) -> str:
+    """
+    JSON compacto para el contexto del LLM (B16-reducir-tokens): sin campos
+    nulos o vacíos, decimales a 2 y sin espacios. Las cifras redondeadas
+    siguen cuadrando con el puntuador de fidelidad (tolerancia ±1 o ±1 %).
+    """
+    return json.dumps(_compact_value(value), ensure_ascii=False, separators=(",", ":"))
+
+
 def _build_context_block(state: SGIDAState) -> str:
     """Construye el bloque de contexto textual a partir de los campos del estado."""
     lines = [f"Consulta original del operador: {state['user_query']}"]
@@ -91,11 +113,11 @@ def _build_context_block(state: SGIDAState) -> str:
     if state.get("error"):
         lines.append(f"Error reportado por un agente previo: {state['error']}")
     if state.get("analytics_result"):
-        lines.append(f"analytics_result (JSON): {json.dumps(state['analytics_result'], ensure_ascii=False)}")
+        lines.append(f"analytics_result (JSON): {_compact(state['analytics_result'])}")
     if state.get("delay_prediction"):
-        lines.append(f"delay_prediction (JSON): {json.dumps(state['delay_prediction'], ensure_ascii=False)}")
+        lines.append(f"delay_prediction (JSON): {_compact(state['delay_prediction'])}")
     if state.get("disruption_proposal"):
-        lines.append(f"disruption_proposal (JSON): {json.dumps(state['disruption_proposal'], ensure_ascii=False)}")
+        lines.append(f"disruption_proposal (JSON): {_compact(state['disruption_proposal'])}")
 
     if len(lines) == 1:
         lines.append(

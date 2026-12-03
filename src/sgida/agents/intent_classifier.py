@@ -60,6 +60,10 @@ class IntentOutput(BaseModel):
     destination: Optional[str] = Field(default=None, description='"Ciudad, ST" o código IATA; vacío si no aparece.')
     month: Optional[str] = Field(default=None, description="Mes 1-12 de la fecha; vacío si no aparece.")
     scheduled_dep: Optional[str] = Field(default=None, description='Hora "HH:MM" en 24 h; vacío si no aparece.')
+    chained: bool = Field(
+        default=False,
+        description="true si hace falta el resultado de una consulta para hacer la siguiente.",
+    )
     reason: str = Field(default="", description="Motivo de la clasificación, en una frase corta.")
 
 
@@ -70,6 +74,8 @@ class IntentResult:
     intent: str
     flight_context: Optional[FlightContext] = None
     notes: list[str] = field(default_factory=list)
+    # B16: la consulta encadena tools (el analítico permite varios turnos).
+    chained: bool = False
 
 
 def _build_flight_context(output: IntentOutput, query: str, notes: list[str]) -> Optional[FlightContext]:
@@ -146,4 +152,5 @@ def classify_intent(query: str, raise_errors: bool = False) -> Optional[IntentRe
     )
     if notes:
         logger.info("Clasificador de intención: %s", "; ".join(notes))
-    return IntentResult(intent=output.intent, flight_context=flight_context, notes=notes)
+    return IntentResult(intent=output.intent, flight_context=flight_context, notes=notes,
+                        chained=bool(output.chained))

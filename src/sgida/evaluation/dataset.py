@@ -41,8 +41,10 @@ BLOCK_SIZES = {
 # obligaría a inventar los que faltan). Su `flight_context` esperado
 # guarda solo los campos que da la consulta, para detectar inventos.
 FLIGHT_BLOCKS = {"vuelo_completo", "redaccion", "formatos"}
-# Bloques de datasets adicionales: no entran en el reparto de BLOCK_SIZES.
-EXTRA_BLOCKS = {"formatos"}
+# Bloques adicionales: no entran en el reparto de BLOCK_SIZES. «formatos»
+# vive en su propio fichero (B15); «encadenada» son consultas del dataset
+# principal en las que un resultado decide la siguiente consulta (B16).
+EXTRA_BLOCKS = {"formatos", "encadenada"}
 # Datasets que acepta `sgida-eval run --dataset`: ruta y si se valida el reparto.
 DATASETS = {"main": (DATASET_PATH, True), "formatos": (FORMATS_PATH, False)}
 

@@ -32,8 +32,8 @@ Herramientas disponibles:
 - DE VUELO O RUTA CONCRETA (si la consulta trae al menos aerolínea + \
   origen + destino, o se te proporciona un `flight_context`): \
   `get_flight_historical_stats` (estadísticas agregadas del vuelo, o de \
-  toda la ruta si faltan mes u hora) y, si además preguntan por el \
-  efecto en otros vuelos, `get_cascade_risk_context`.
+  toda la ruta si faltan mes u hora). El efecto en otros vuelos lo \
+  calcula el sistema solo. Si no hay datos, no pruebes otras rutas.
 
 Formato de los argumentos:
 - `airline`: código de 2 caracteres (AA, WN, B6, F9…) o nombre de la \

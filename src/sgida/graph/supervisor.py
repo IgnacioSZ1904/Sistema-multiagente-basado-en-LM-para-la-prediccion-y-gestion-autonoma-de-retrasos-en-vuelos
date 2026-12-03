@@ -92,6 +92,7 @@ def supervisor(state: SGIDAState) -> dict:
         result = classify_intent(state["user_query"])
         if result is not None:
             update["intent"] = result.intent
+            update["chained"] = result.chained
             if result.flight_context:
                 update["flight_context"] = result.flight_context
             decision = intent_to_node(result.intent)
