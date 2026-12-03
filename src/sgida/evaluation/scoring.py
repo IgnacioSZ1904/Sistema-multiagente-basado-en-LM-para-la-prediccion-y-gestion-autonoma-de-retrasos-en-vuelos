@@ -25,6 +25,8 @@ import statistics
 import unicodedata
 from typing import Any, Iterable
 
+from sgida.config.settings import Settings
+
 # Campos del vuelo que se puntúan. Son los que el agente analítico pasa a
 # get_flight_historical_stats y los que necesita el modelo ML.
 FLIGHT_FIELDS = ("origin", "destination", "airline", "month", "scheduled_dep")
@@ -35,6 +37,10 @@ ANALYTICAL, DISRUPTION, COMMUNICATION = "analytical_agent", "disruption_agent", 
 # Números pequeños (conteos, meses, "3 alternativas") que se permiten
 # siempre en la respuesta: comprobarlos daría demasiados falsos positivos.
 _ALWAYS_ALLOWED_MAX = 12
+
+# Constantes del sistema que la respuesta puede citar aunque no estén en el
+# estado: el umbral de retraso que define una disrupción («más de 15 min»).
+_SYSTEM_CONSTANTS = {float(Settings.DELAY_THRESHOLD_MINUTES)}
 
 # Un número dentro de una palabra (B6, A320) no cuenta.
 _NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w])")
@@ -115,8 +121,19 @@ def agent_route(path: Iterable[str]) -> list[str]:
 # Fidelidad de la respuesta
 # ---------------------------------------------------------------------------
 
+def _readings(text: str) -> list[float]:
+    """
+    Valores posibles de un número escrito: «6,849» puede ser 6,849 (coma
+    decimal) o 6849 (separador de miles en inglés), y «1.200», 1,2 o 1200.
+    """
+    values = [float(text.replace(",", "."))]
+    if re.fullmatch(r"\d{1,3}[.,]\d{3}", text):
+        values.append(float(text.replace(",", "").replace(".", "")))
+    return values
+
+
 def _to_float(text: str) -> float:
-    return float(text.replace(",", "."))
+    return _readings(text)[0]
 
 
 def _collect_numbers(value: Any, out: set[float]) -> None:
@@ -159,11 +176,13 @@ def unsupported_numbers(text: str, evidence: dict, query: str = "") -> list[floa
 
     Es una aproximación: detecta números inventados, no frases engañosas.
     """
-    allowed: set[float] = set()
+    allowed: set[float] = set(_SYSTEM_CONSTANTS)
     _collect_numbers(evidence, allowed)
     _collect_numbers(query, allowed)
-    found = [_to_float(m) for m in _NUMBER_RE.findall(text or "")]
-    return [n for n in found if not _supported(n, allowed)]
+    return [
+        _to_float(m) for m in _NUMBER_RE.findall(text or "")
+        if not any(_supported(v, allowed) for v in _readings(m))
+    ]
 
 
 def _plain(text: str) -> str:

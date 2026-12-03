@@ -97,3 +97,7 @@ El código de B10 no tiene `--dataset`. Para medirlo sin la normalización hay q
 - La única que falta es `CONCORD, NC`, que es una variante en mayúsculas de `Concord, NC` (JQF y USA) que trae el propio dataset. Su impacto es despreciable, pero los vuelos guardados con esa grafía no se encuentran al consultar «Concord, NC». Se anota como dato sucio para un posible B de limpieza de datos.
 - Los 17 códigos IATA de `evals/dataset_formatos.jsonl` se traducen a la ciudad esperada (comprobado contra el CSV generado).
 - pytest en el PC: 546 passed. ruff: OK.
+
+## 01-12-2026 · Decisión: medir el «antes» de los casos de formatos (A)
+- Ignacio elige medir antes y después. El «antes» se lanza en `main` (sin B15 en el agente), trayendo temporalmente solo `src/sgida/evaluation` y `evals/dataset_formatos.jsonl` desde la rama de B15. Se lanza con `--dataset formatos --tag antes` y el fichero queda como `<modelo>@antes-formatos_extraction.jsonl`.
+- El «después» se lanza en la rama de B15 con `--dataset formatos --tag b15` y queda como `<modelo>@b15-formatos_extraction.jsonl`.

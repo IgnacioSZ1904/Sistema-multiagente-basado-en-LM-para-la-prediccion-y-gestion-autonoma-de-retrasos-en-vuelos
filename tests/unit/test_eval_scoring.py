@@ -84,6 +84,11 @@ class TestFaithfulness:
         text = "Vuelo B6 a las 20:00 del 2 de julio de 2023, con 3 alternativas."
         assert unsupported_numbers(text, EVIDENCE, query=_case()["query"]) == []
 
+    def test_threshold_and_thousands_separator_are_supported(self):
+        evidence = {**EVIDENCE, "analytics_result": {"sample_size": 6849}}
+        text = "Probabilidad de superar los 15 min del 86 %, sobre 6,849 vuelos (o 6.849)."
+        assert unsupported_numbers(text, evidence) == []
+
     def test_decimal_comma_and_rounding_tolerance(self):
         assert unsupported_numbers("Retraso de 71,2 min (87 %).", EVIDENCE) == []
 
