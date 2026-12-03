@@ -15,7 +15,11 @@ from __future__ import annotations
 from typing import cast
 from unittest.mock import MagicMock, patch
 
-from sgida.agents.communication_agent import CommunicationOutput, communication_agent
+from sgida.agents.communication_agent import (
+    EMPTY_RESPONSE_FALLBACK,
+    CommunicationOutput,
+    communication_agent,
+)
 from sgida.graph.state import DisruptionProposal, SGIDAState
 
 
@@ -183,6 +187,18 @@ class TestCommunicationAgentErrorHandling:
         assert result["final_response"]
         assert isinstance(result["final_response"], str)
         assert result["draft_notifications"] == []
+
+    @patch("sgida.agents.communication_agent.get_llm")
+    def test_empty_llm_response_uses_fallback_text(
+        self, mock_get_llm, state_with_exploratory_result
+    ):
+        # Algunos modelos devuelven final_response vacío al rechazar una
+        # consulta (B10, caso se-02): el nodo debe dejar siempre texto.
+        _mock_structured_llm(mock_get_llm, CommunicationOutput(final_response="  ", draft_notifications=[]))
+
+        result = communication_agent(_copy_state(state_with_exploratory_result))
+
+        assert result["final_response"] == EMPTY_RESPONSE_FALLBACK
 
     def test_empty_state_does_not_crash_context_builder(self, state_fresh):
         # No debe lanzar excepción solo por construir el bloque de contexto,

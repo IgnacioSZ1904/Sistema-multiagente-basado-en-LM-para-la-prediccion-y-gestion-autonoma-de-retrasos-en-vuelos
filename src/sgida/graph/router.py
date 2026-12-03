@@ -39,8 +39,9 @@ def safe_next_node(state: SGIDAState, llm_decision: str) -> str:
     Salvaguardas aplicadas, en orden:
       1. Límite de iteraciones: si `state["iteration"]` alcanza
          `Settings.GRAPH_MAX_ITERATIONS`, se fuerza "communication_agent"
-         (o "END" si ya hay final_response) para evitar bucles infinitos
-         por indecisión del LLM.
+         (o "END" si ya hay final_response). Si se supera, se fuerza
+         "END" siempre: la pasada extra por comunicación ya se dio y,
+         aunque no haya dejado respuesta, el grafo debe terminar.
       2. Nombre de nodo inválido: si el LLM devuelve algo que no es un
          nodo conocido ni "END", se aplica un fallback determinista
          basado en qué campos del estado ya están rellenos (mismas
@@ -70,7 +71,9 @@ def safe_next_node(state: SGIDAState, llm_decision: str) -> str:
             "Limite de %d iteraciones alcanzado; forzando salida del grafo.",
             Settings.GRAPH_MAX_ITERATIONS,
         )
-        return END_NODE if state.get("final_response") else "communication_agent"
+        if state.get("final_response") or state["iteration"] > Settings.GRAPH_MAX_ITERATIONS:
+            return END_NODE
+        return "communication_agent"
 
     # --- Salvaguarda 2: nombre de nodo inválido ---------------------------
     if decision not in VALID_AGENT_NODES and decision != END_NODE:

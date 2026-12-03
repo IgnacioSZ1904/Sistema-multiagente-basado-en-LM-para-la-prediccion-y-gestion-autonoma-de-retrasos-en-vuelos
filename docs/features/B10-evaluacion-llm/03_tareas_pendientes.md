@@ -9,5 +9,5 @@
 - [x] T7. MLflow: experimento `sgida-eval`, parámetros, métricas y artefactos.
 - [x] T8. `report.py` y `sgida-eval report`, que genera `docs/evaluacion.md`.
 - [x] T9. Entrada en `pyproject`, `.gitignore`, README y verificación en la nube (pytest y ruff). Copiar a tu PC.
-- [ ] T10. **Tú:** ejecuciones (gold, luego extraction y full por modelo) y pegar el resumen.
-- [ ] T11. Conclusiones en `docs/evaluacion.md`, `99_devlog.md`, backlog y memoria.
+- [x] T10. **Tú:** ejecuciones (gold, luego extraction y full por modelo) y pegar el resumen.
+- [x] T11. Conclusiones en `docs/evaluacion.md`, `99_devlog.md`, backlog y memoria.

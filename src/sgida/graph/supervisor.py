@@ -36,11 +36,25 @@ from sgida.agents.analytical_agent import analytical_agent
 from sgida.agents.communication_agent import communication_agent
 from sgida.agents.disruption_agent import disruption_agent
 from sgida.config.logging_config import get_logger
+from sgida.config.settings import Settings
 from sgida.graph.router import END_NODE, safe_next_node
 from sgida.graph.state import SGIDAState, initial_state
 
 logger = get_logger("supervisor")
 node_logger = get_logger("sgida.graph.node")
+
+
+def _graph_config() -> dict[str, Any]:
+    """
+    Última red de seguridad contra bucles: tope de pasos de LangGraph.
+
+    Cada iteración son 2 pasos (supervisor + agente). El router devuelve
+    END como muy tarde al pasar el contador de GRAPH_MAX_ITERATIONS
+    (unos 2·MAX + 3 pasos), así que este tope solo salta si el router
+    falla; entonces LangGraph lanza GraphRecursionError en vez de girar
+    sin fin.
+    """
+    return {"recursion_limit": 2 * (Settings.GRAPH_MAX_ITERATIONS + 2) + 1}
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +184,9 @@ def run_query(user_query: str, optimization_criterion: str | None = None) -> SGI
         Estado final tras la ejecucion del grafo (incluye final_response).
     """
     app = build_graph()
-    return cast(SGIDAState, app.invoke(initial_state(user_query, optimization_criterion)))
+    return cast(SGIDAState, app.invoke(
+        initial_state(user_query, optimization_criterion), config=_graph_config()
+    ))
 
 
 def stream_query(
@@ -196,6 +212,7 @@ def stream_query(
     for mode, chunk in app.stream(
         initial_state(user_query, optimization_criterion),
         stream_mode=["updates", "values"],
+        config=_graph_config(),
     ):
         if mode == "updates":
             for node, changes in chunk.items():
