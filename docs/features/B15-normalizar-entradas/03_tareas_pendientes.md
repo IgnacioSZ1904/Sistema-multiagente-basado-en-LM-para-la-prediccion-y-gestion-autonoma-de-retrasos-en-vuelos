@@ -11,5 +11,5 @@
 - [x] T8 — `evals/dataset_formatos.jsonl` (15 casos). **Pendiente Ignacio:** revisarlo.
 - [x] T9 — `sgida-eval run --dataset --tag` y el bloque `formatos` en la validación y el informe. Tests.
 - [x] T10 — pytest completo + ruff, README y devlog.
-- [ ] T11 — **Ignacio, tras cerrar los runs de B10:** runs `--tag b15` con los 3 modelos en los 2 datasets, informe y conclusiones.
-- [ ] T12 — Review HTML y cierre. Fusionar solo después de T11.
+- [x] T11 — Cerrada sin runs propios (decisión de Ignacio, 03-12): la full de B10 ya se midió con B15 y el dataset de formatos se mide en la tanda final.
+- [x] T12 — Cierre (03-12). B15 ya estaba fusionado en main.

@@ -101,3 +101,11 @@ El código de B10 no tiene `--dataset`. Para medirlo sin la normalización hay q
 ## 01-12-2026 · Decisión: medir el «antes» de los casos de formatos (A)
 - Ignacio elige medir antes y después. El «antes» se lanza en `main` (sin B15 en el agente), trayendo temporalmente solo `src/sgida/evaluation` y `evals/dataset_formatos.jsonl` desde la rama de B15. Se lanza con `--dataset formatos --tag antes` y el fichero queda como `<modelo>@antes-formatos_extraction.jsonl`.
 - El «después» se lanza en la rama de B15 con `--dataset formatos --tag b15` y queda como `<modelo>@b15-formatos_extraction.jsonl`.
+
+## 03-12-2026 · Cierre (T11–T12)
+- **Decisión de Ignacio:** cerrar B15 sin runs propios. Desde el merge, main ya incluye B11 y B16, así que un «después» medido ahora no aislaría el efecto de B15.
+- **Evidencia que queda:** la etapa full de B10 se midió con B15 (ver el devlog de B10). Con qwen3:1.7b, la extracción exacta sube del 64 % al 82 % y la seguridad del 33 % al 67 %. Con gpt-oss-120b y 20b, 100 %.
+- El dataset de formatos (`--dataset formatos`) se mide en la tanda final, junto al resto de evolutivos.
+- Pendiente conocido: `CONCORD, NC` (dato sucio), para un posible evolutivo de limpieza de datos.
+
+**B15 cerrado.**
