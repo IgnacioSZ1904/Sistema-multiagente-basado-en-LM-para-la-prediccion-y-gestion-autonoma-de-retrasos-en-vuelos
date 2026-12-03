@@ -8,6 +8,7 @@ from sgida.evaluation.runner import (
     pause_for_rate_limit,
     run_path,
     run_stage,
+    select_cases,
 )
 
 CASES = [
@@ -110,3 +111,14 @@ def test_run_path_con_tag_no_pisa_el_run_sin_tag(tmp_path):
     tagged = run_path("qwen3:1.7b", "extraction", tmp_path, tag="b15-formatos")
     assert base.name == "qwen3-1.7b_extraction.jsonl"
     assert tagged.name == "qwen3-1.7b@b15-formatos_extraction.jsonl"
+
+
+def test_intent_stage_runs_all_cases_and_saves_intent(tmp_path):
+    # B11: la etapa intent usa todos los casos y guarda la intención.
+    def classify(query):
+        return {"path": ["supervisor"], "final_response": "", "degraded": False,
+                "state": {"intent": "general", "flight_context": None}}
+    assert [c["id"] for c in select_cases(CASES, "intent")] == ["a", "b", "c"]
+    records = _run(tmp_path, stage="intent", executor=classify)
+    assert [r["intent"] for r in records] == ["general"] * 3
+    assert all(r["stage"] == "intent" for r in records)

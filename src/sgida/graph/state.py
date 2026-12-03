@@ -227,7 +227,8 @@ class SGIDAState(TypedDict):
     Estado compartido entre todos los nodos del grafo LangGraph.
 
     Convenciones de escritura:
-    - Solo el supervisor escribe en `next_agent` y `iteration`.
+    - Solo el supervisor escribe en `intent`, `next_agent` e `iteration`
+      (y en `flight_context` cuando su clasificador extrae el vuelo).
     - Solo el agente analítico escribe en `analytics_result` y `delay_prediction`.
     - Solo el agente de disrupciones escribe en `disruption_proposal`.
     - Solo el agente de comunicación escribe en `final_response`.
@@ -246,10 +247,11 @@ class SGIDAState(TypedDict):
 
     flight_context: Optional[FlightContext]
     # Vuelo concreto extraído de la consulta (None si la consulta es general).
-    # En la práctica lo deriva `analytical_agent` de forma determinista a
-    # partir de los argumentos con los que el LLM invocó
-    # `get_flight_historical_stats` (sin llamada LLM adicional) — no hay
-    # ningún paso de NLU/extracción separado que lo rellene antes.
+    # Dos orígenes posibles:
+    #   1. El clasificador del supervisor (B11-supervisor-hibrido), cuando
+    #      la consulta trae los 5 campos y superan la normalización de B15.
+    #   2. Si no, `analytical_agent` lo deriva a partir de los argumentos con
+    #      los que el LLM invocó `get_flight_historical_stats`.
 
     optimization_criterion: str
     # Criterio de optimización para el agente de disrupciones, elegido por
@@ -258,6 +260,13 @@ class SGIDAState(TypedDict):
     # si no se especifica ninguno).
 
     # --- Control de flujo (gestionado por el supervisor) ----------------
+    intent: Optional[str]
+    # Intención de la consulta según el clasificador del supervisor
+    # (evolutivo B11-supervisor-hibrido): "general" | "vuelo" |
+    # "fuera_de_dominio". None si no se clasificó (SUPERVISOR_MODE=
+    # "deterministic" o el clasificador falló): el grafo sigue entonces el
+    # flujo determinista de siempre.
+
     next_agent: str
     # Nombre del próximo nodo al que debe saltar el supervisor.
     # Valores: "analytical_agent" | "disruption_agent" |
@@ -322,6 +331,7 @@ def initial_state(user_query: str, optimization_criterion: Optional[str] = None)
         user_query=user_query,
         flight_context=None,
         optimization_criterion=optimization_criterion or Settings.DEFAULT_OPTIMIZATION_CRITERION,
+        intent=None,
         next_agent="supervisor",
         iteration=0,
         analytics_result=None,

@@ -4,12 +4,12 @@ src/sgida/graph/router.py
 Lógica de enrutamiento condicional del grafo y salvaguardas
 deterministas.
 
-El supervisor (src/sgida/graph/supervisor.py) decide el routing principal vía
-LLM, tal como se ha decidido para este TFG. Este módulo NO sustituye
-esa decisión: aporta una red de seguridad para los dos fallos típicos
-de un routing basado en LLM con un modelo local (Ollama) — bucles
-infinitos y nombres de nodo inválidos — sin alterar la lógica de
-negocio que decide A QUÉ agente ir.
+El supervisor (src/sgida/graph/supervisor.py) decide el PRIMER salto con un
+LLM que clasifica la intención de la consulta (evolutivo
+B11-supervisor-hibrido); `intent_to_node` traduce esa intención a un nodo.
+`safe_next_node` valida esa decisión y decide de forma determinista los
+saltos siguientes. Es la red de seguridad frente a los fallos típicos de
+un routing con LLM: bucles infinitos y nombres de nodo inválidos.
 """
 
 from __future__ import annotations
@@ -29,6 +29,20 @@ VALID_AGENT_NODES = {
 }
 
 END_NODE = "END"
+
+# Primer agente según la intención que da el clasificador del supervisor
+# (evolutivo B11-supervisor-hibrido). Lo fuera de dominio va directo a
+# comunicación, que responde con un texto fijo sin tocar los datos.
+_INTENT_TO_NODE = {
+    "general": "analytical_agent",
+    "vuelo": "analytical_agent",
+    "fuera_de_dominio": "communication_agent",
+}
+
+
+def intent_to_node(intent: str | None) -> str:
+    """Nodo para una intención; "" (sin decisión) si es desconocida o None."""
+    return _INTENT_TO_NODE.get(intent or "", "")
 
 
 def safe_next_node(state: SGIDAState, llm_decision: str) -> str:
@@ -83,10 +97,10 @@ def safe_next_node(state: SGIDAState, llm_decision: str) -> str:
             # el routing y devuelve basura).
             logger.warning("Decision de routing invalida: '%s'. Aplicando fallback.", decision)
         else:
-            # Cadena vacía: es el valor que src/sgida/graph/supervisor.py pasa
-            # siempre en el diseño 100% determinista actual (no hay LLM
-            # decidiendo el routing). No es una anomalía, así que no se
-            # loggea como warning.
+            # Cadena vacía: es lo que pasa el supervisor en todos los saltos
+            # salvo el primero, y también en el primero si el clasificador
+            # de intención no se usa o falla (B11). No es una anomalía, así
+            # que no se loggea como warning.
             logger.debug("Routing determinista (sin decision de LLM); aplicando fallback.")
         decision = _deterministic_fallback(state)
 

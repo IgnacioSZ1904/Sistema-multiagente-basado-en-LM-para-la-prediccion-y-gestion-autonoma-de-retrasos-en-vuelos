@@ -59,3 +59,14 @@ def test_report_separa_runs_con_tag_y_muestra_bloque_formatos(tmp_path):
     assert "| qwen3-1.7b@b15 | extraction | 1 | 100 %" in report
     assert "| formatos |" in report
     assert "| qwen3-1.7b@b15-formatos | extraction |" in report
+
+
+def test_report_muestra_columna_intencion(tmp_path):
+    # B11: los runs con intención la puntúan; los de B10 muestran «—».
+    runs = tmp_path / "runs"
+    _write_run(runs, "m@b11_intent.jsonl", [{**_record(), "stage": "intent", "intent": "general",
+                                            "is_disruption": None, "path": ["supervisor"]}])
+    _write_run(runs, "m_extraction.jsonl", [_record()])
+    report = build_report(CASES, {"vc-01": True}, runs)
+    assert "Intención" in report
+    assert "**m@b11 · intent:** `vc-01` (intent_ok)" in report

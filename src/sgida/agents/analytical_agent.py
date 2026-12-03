@@ -39,6 +39,14 @@ sustituye por un ENSAMBLAJE DETERMINISTA en código:
           con una heurística determinista (umbral de disrupción +
           confianza según tamaño de muestra + causa dominante ya
           calculada por SQL).
+
+Desde B11-supervisor-hibrido, la intención que da el supervisor ajusta
+la fase 1:
+  - con un `flight_context` completo (ya extraído y normalizado por el
+    clasificador), se consulta `get_flight_historical_stats` en código,
+    SIN ReAct: no queda nada que decidir;
+  - con intención "general", el LLM solo ve las tools exploratorias;
+  - en el resto de casos (vuelo parcial, sin intención), todas.
 """
 
 from __future__ import annotations
@@ -56,9 +64,10 @@ from sgida.config.settings import Settings
 from sgida.graph.state import AnalyticsResult, DelayPrediction, FlightContext, SGIDAState
 from sgida.ml.predictor import DelayPredictor
 from sgida.prompts.analytical_prompt import ANALYTICAL_REACT_SYSTEM_PROMPT
-from sgida.tools.analytical_tools import ANALYTICAL_TOOLS
+from sgida.tools.analytical_tools import ANALYTICAL_TOOLS, EXPLORATORY_TOOLS
 from sgida.tools.normalization import (
     NormalizationError,
+    format_hhmm,
     normalize_tool_args,
     parse_month,
     parse_time,
@@ -141,7 +150,43 @@ def _call_key(tool_call: dict) -> tuple[str, str]:
     return tool_call["name"], json.dumps(tool_call["args"], sort_keys=True, default=str)
 
 
-def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[str, dict, str]]:
+def _tools_for_intent(intent: str | None) -> list:
+    """Tools que ve el LLM según la intención (B11, decisión D5)."""
+    return EXPLORATORY_TOOLS if intent == "general" else ANALYTICAL_TOOLS
+
+
+_FLIGHT_FIELDS = ("airline", "origin", "destination", "month", "scheduled_dep")
+
+
+def _is_complete_flight(flight_context: Any | None) -> bool:
+    return bool(flight_context) and all(flight_context.get(f) not in (None, "") for f in _FLIGHT_FIELDS)
+
+
+def _direct_flight_lookup(flight_context: FlightContext) -> list[tuple[str, dict, str]]:
+    """
+    Ruta directa de B11 (decisión D3): el vuelo ya viene completo y
+    normalizado, así que se consultan sus estadísticas en código, sin LLM.
+    Devuelve el mismo formato que `_run_react_loop`.
+    """
+    args = {
+        "airline": flight_context["airline"],
+        "origin": flight_context["origin"],
+        "destination": flight_context["destination"],
+        "month": int(flight_context["month"]),
+        "scheduled_dep": format_hhmm(int(flight_context["scheduled_dep"])),
+    }
+    start = time.perf_counter()
+    content = str(_TOOLS_BY_NAME["get_flight_historical_stats"].invoke(args))
+    logger.info(
+        "Ruta directa (sin ReAct): get_flight_historical_stats(%s) -> OK en %.0f ms",
+        args, (time.perf_counter() - start) * 1000,
+    )
+    return [("get_flight_historical_stats", args, content)]
+
+
+def _run_react_loop(
+    user_query: str, flight_context: Any | None, tools: list | None = None
+) -> list[tuple[str, dict, str]]:
     """
     Ejecuta el bucle ReAct manual: el LLM decide qué herramientas llamar,
     este código las ejecuta, hasta que el LLM no solicita más
@@ -156,12 +201,16 @@ def _run_react_loop(user_query: str, flight_context: Any | None) -> list[tuple[s
         ensamblaje determinista de la fase 2 (ver _assemble_analytics_result)
         y de la derivación de `flight_context` (ver _derive_flight_context).
     """
-    llm_with_tools = get_tool_llm().bind_tools(ANALYTICAL_TOOLS)
+    tools = tools or ANALYTICAL_TOOLS
+    llm_with_tools = get_tool_llm().bind_tools(tools)
 
     context_line = (
         f"\nContexto del vuelo proporcionado: {flight_context}"
         if flight_context else "\nNo se ha proporcionado un vuelo concreto."
     )
+    if tools is EXPLORATORY_TOOLS:
+        # B11: la consulta es general; las tools de vuelo no están vinculadas.
+        context_line += "\nConsulta general: usa solo las herramientas EXPLORATORIAS."
 
     messages: list = [
         SystemMessage(content=ANALYTICAL_REACT_SYSTEM_PROMPT),
@@ -531,10 +580,15 @@ def analytical_agent(state: SGIDAState) -> dict:
         }
 
     try:
-        tool_results = _run_react_loop(
-            user_query=state["user_query"],
-            flight_context=state.get("flight_context"),
-        )
+        given_flight = state.get("flight_context")
+        if _is_complete_flight(given_flight):
+            tool_results = _direct_flight_lookup(given_flight)
+        else:
+            tool_results = _run_react_loop(
+                user_query=state["user_query"],
+                flight_context=given_flight,
+                tools=_tools_for_intent(state.get("intent")),
+            )
         analytics_result = _assemble_analytics_result(tool_results)
         flight_context = state.get("flight_context") or _derive_flight_context(tool_results)
         _ensure_cascade_risk_context(analytics_result, flight_context)

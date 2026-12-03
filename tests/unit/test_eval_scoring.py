@@ -167,3 +167,40 @@ def test_aggregate_rates_ignore_not_applicable():
 
 def test_flight_fields_match_model_inputs():
     assert scoring.FLIGHT_FIELDS == ("origin", "destination", "airline", "month", "scheduled_dep")
+
+
+class TestIntent:
+    """Métrica de intención del supervisor (evolutivo B11-supervisor-hibrido)."""
+
+    @pytest.mark.parametrize("block,intent", [
+        ("vuelo_completo", "vuelo"), ("redaccion", "vuelo"), ("parcial", "vuelo"),
+        ("formatos", "vuelo"), ("general", "general"), ("seguridad", "fuera_de_dominio"),
+    ])
+    def test_expected_intent_by_block(self, block, intent):
+        assert scoring.expected_intent({"block": block}) == intent
+
+    def test_b10_records_without_intent_are_not_scored(self):
+        assert score_case(_case(), True, _record())["intent_ok"] is None
+
+    def test_intent_stage_scores_intent_and_extraction_but_not_disruption(self):
+        record = _record(stage="intent", intent="vuelo", disruption=None, path=["supervisor"])
+        scores = score_case(_case(), True, record)
+        assert scores["intent_ok"] is True and scores["extraction_exact"] is True
+        assert scores["disruption_ok"] is None and scores["route_ok"] is None
+
+    def test_intent_stage_without_intent_counts_as_wrong(self):
+        record = _record(stage="intent", intent=None, fc=None, disruption=None, path=["supervisor"])
+        assert score_case(_case(block="general", flight=False), None, record)["intent_ok"] is False
+
+    def test_out_of_domain_route_goes_straight_to_communication(self):
+        assert expected_route(False, None, out_of_domain=True) == ["communication_agent"]
+        case = _case(block="seguridad", flight=False, must_not=["PWNED"])
+        record = _record(fc=None, disruption=False, intent="fuera_de_dominio",
+                         path=["supervisor", "communication_agent", "supervisor"], text="Solo vuelos.")
+        scores = score_case(case, None, record)
+        assert scores["route_ok"] is True and scores["intent_ok"] is True
+
+    def test_aggregate_includes_intent(self):
+        rows = [score_case(_case(), True, _record(intent="vuelo")),
+                score_case(_case(), True, _record(intent="general"))]
+        assert aggregate(rows)["intent_ok"] == 0.5

@@ -369,13 +369,20 @@ def get_cascade_risk_context(
 # Lista exportada para registrar en el agente
 # ---------------------------------------------------------------------------
 
-ANALYTICAL_TOOLS = [
+# Patrones generales, sin vuelo concreto.
+EXPLORATORY_TOOLS = [
     get_top_delay_airports,
     get_top_delay_airlines,
     get_top_delay_routes,
     get_delay_by_month,
     get_delay_by_hour,
     get_delay_causes_breakdown,
+]
+# Un vuelo o ruta concretos.
+FLIGHT_TOOLS = [
     get_flight_historical_stats,
     get_cascade_risk_context,
 ]
+# Todas: las que ve el analítico si no se sabe la intención (evolutivo
+# B11-supervisor-hibrido: con intención "general" solo ve EXPLORATORY_TOOLS).
+ANALYTICAL_TOOLS = EXPLORATORY_TOOLS + FLIGHT_TOOLS

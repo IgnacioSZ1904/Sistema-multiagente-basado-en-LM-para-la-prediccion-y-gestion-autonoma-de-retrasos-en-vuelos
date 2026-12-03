@@ -19,6 +19,11 @@ tool-calling: una única llamada `with_structured_output` produce tanto
 de contexto JSON. Mismo espíritu de simplificación ya aplicado a
 `analytical_agent` y `disruption_agent` (menos llamadas LLM = más
 rápido y fiable).
+
+Desde B11-supervisor-hibrido (decisión D6): si el supervisor clasificó
+la consulta como "fuera_de_dominio" (incluidas las inyecciones de
+prompt), se devuelve un texto fijo SIN llamar al LLM ni redactar
+borradores: es más rápido y el modelo no puede ser manipulado.
 """
 
 from __future__ import annotations
@@ -42,6 +47,13 @@ logger = get_logger("communication_agent")
 EMPTY_RESPONSE_FALLBACK = (
     "No he podido generar una respuesta para esta consulta. Puedo ayudarte "
     "con retrasos de vuelos, estadísticas históricas y gestión de disrupciones."
+)
+
+# Respuesta fija para consultas fuera de dominio (B11, decisión D6).
+OUT_OF_DOMAIN_RESPONSE = (
+    "Solo puedo ayudarte con temas de vuelos: retrasos, estadísticas históricas "
+    "de aerolíneas, rutas y aeropuertos, y gestión de disrupciones. "
+    "¿Quieres consultar algo de eso?"
 )
 
 
@@ -110,6 +122,14 @@ def communication_agent(state: SGIDAState) -> dict:
     operador sin respuesta: si algo falla, se devuelve un mensaje de
     fallback genérico en lugar de propagar el error sin texto visible.
     """
+    if state.get("intent") == "fuera_de_dominio":
+        logger.info("Consulta fuera de dominio: respuesta fija, sin LLM")
+        return {
+            "final_response": OUT_OF_DOMAIN_RESPONSE,
+            "draft_notifications": [],
+            "messages": [AIMessage(content=OUT_OF_DOMAIN_RESPONSE)],
+        }
+
     reason = unavailable_reason()
     if reason and not any(
         [

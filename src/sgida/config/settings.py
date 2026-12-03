@@ -165,6 +165,12 @@ class Settings:
 
     # --- Parámetros del grafo -------------------------------------------
     GRAPH_MAX_ITERATIONS: int = int(os.getenv("GRAPH_MAX_ITERATIONS", "6"))
+    # Cómo decide el supervisor el primer salto (evolutivo B11-supervisor-hibrido):
+    #   "llm": un LLM clasifica la intención de la consulta (general / vuelo /
+    #          fuera de dominio) y extrae el vuelo; las reglas lo validan.
+    #   "deterministic": sin LLM, como antes de B11 (siempre al analítico).
+    # Un valor desconocido cuenta como "deterministic".
+    SUPERVISOR_MODE: str = os.getenv("SUPERVISOR_MODE", "llm").strip().lower()
 
     # --- Dominio aéreo ---------------------------------------------------
     DELAY_THRESHOLD_MINUTES: int = int(os.getenv("DELAY_THRESHOLD_MINUTES", "15"))

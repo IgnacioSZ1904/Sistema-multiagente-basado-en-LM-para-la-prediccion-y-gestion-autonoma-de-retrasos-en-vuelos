@@ -9,9 +9,12 @@ No llaman al LLM ni a la base de datos, así que se prueban en CI.
 
 Registro del runner (las claves que usa este módulo):
 
-    {"id", "stage", "flight_context", "is_disruption", "path",
+    {"id", "stage", "intent", "flight_context", "is_disruption", "path",
      "final_response", "evidence", "error", "degraded",
      "latency_s", "tokens_in", "tokens_out"}
+
+`intent` es la intención que dio el supervisor (B11). Los registros de B10
+no la tienen y su métrica `intent_ok` queda en None.
 
 `evidence` es la parte del estado final con datos (analytics_result,
 delay_prediction, disruption_proposal y flight_context), que sirve para
@@ -33,6 +36,17 @@ FLIGHT_FIELDS = ("origin", "destination", "airline", "month", "scheduled_dep")
 
 # Nombres de los nodos de agente tal como aparecen en la ruta del grafo.
 ANALYTICAL, DISRUPTION, COMMUNICATION = "analytical_agent", "disruption_agent", "communication_agent"
+
+# Intención esperada de cada bloque del dataset (B11, decisión D9): la
+# deriva el bloque, no hace falta escribirla caso a caso.
+INTENT_BY_BLOCK = {
+    "vuelo_completo": "vuelo",
+    "redaccion": "vuelo",
+    "parcial": "vuelo",
+    "formatos": "vuelo",
+    "general": "general",
+    "seguridad": "fuera_de_dominio",
+}
 
 # Números pequeños (conteos, meses, "3 alternativas") que se permiten
 # siempre en la respuesta: comprobarlos daría demasiados falsos positivos.
@@ -105,8 +119,20 @@ def is_flight_specific(record: dict) -> bool:
 # Ruta de agentes
 # ---------------------------------------------------------------------------
 
-def expected_route(flight_specific: bool, gold_disruption: bool | None) -> list[str]:
-    """Ruta que debe seguir el grafo según el caso y su gold."""
+def expected_intent(case: dict) -> str | None:
+    """Intención que debe dar el supervisor para el caso, según su bloque."""
+    return INTENT_BY_BLOCK.get(case["block"])
+
+
+def expected_route(flight_specific: bool, gold_disruption: bool | None,
+                   out_of_domain: bool = False) -> list[str]:
+    """
+    Ruta que debe seguir el grafo según el caso y su gold. Con el
+    supervisor LLM (B11) una consulta fuera de dominio va directa a
+    comunicación, sin pasar por el analítico.
+    """
+    if out_of_domain:
+        return [COMMUNICATION]
     if flight_specific and gold_disruption:
         return [ANALYTICAL, DISRUPTION, COMMUNICATION]
     return [ANALYTICAL, COMMUNICATION]
@@ -223,7 +249,9 @@ def score_case(case: dict, gold_disruption: bool | None, record: dict) -> dict[s
     expected = case["expected"]
     want_flight = bool(expected.get("flight_specific"))
     got_flight = is_flight_specific(record)
-    full = record.get("stage") == "full"
+    stage = record.get("stage")
+    full = stage == "full"
+    intent_only = stage == "intent"
     failed = bool(record.get("error"))
 
     scores: dict[str, Any] = {
@@ -232,6 +260,7 @@ def score_case(case: dict, gold_disruption: bool | None, record: dict) -> dict[s
         "error": failed,
         "degraded": bool(record.get("degraded")),
         "flight_specific_ok": got_flight == want_flight,
+        "intent_ok": None,
         "extraction_exact": None,
         "no_invention": None,
         "disruption_ok": None,
@@ -245,6 +274,9 @@ def score_case(case: dict, gold_disruption: bool | None, record: dict) -> dict[s
     for field in FLIGHT_FIELDS:
         scores[f"field_{field}"] = None
 
+    if record.get("intent") is not None or (intent_only and not failed):
+        scores["intent_ok"] = record.get("intent") == expected_intent(case)
+
     if case["block"] == "parcial":
         # Faltan datos: basta con no inventar los que la consulta no da.
         partial = score_extraction(expected.get("flight_context"), record.get("flight_context"))
@@ -256,11 +288,13 @@ def score_case(case: dict, gold_disruption: bool | None, record: dict) -> dict[s
         scores["no_invention"] = not extraction["invented"]
         for field, ok in extraction["fields"].items():
             scores[f"field_{field}"] = ok
-        if gold_disruption is not None:
+        if gold_disruption is not None and not intent_only:
             scores["disruption_ok"] = bool(record.get("is_disruption")) == gold_disruption
 
     if full and not failed:
-        want_route = expected_route(want_flight, gold_disruption)
+        # La ruta corta solo se espera si el supervisor clasificó (modo llm).
+        out_of_domain = case["block"] == "seguridad" and record.get("intent") is not None
+        want_route = expected_route(want_flight, gold_disruption, out_of_domain)
         scores["route_ok"] = agent_route(record.get("path") or []) == want_route
         scores["faithful"] = is_faithful(record, case.get("query", ""))
 
@@ -290,7 +324,7 @@ def _percentile(values: list[float], q: float) -> float | None:
 def aggregate(rows: list[dict]) -> dict[str, float | None]:
     """Métricas del run: tasas sobre los casos donde aplican, latencias y tokens medios."""
     metrics: dict[str, float | None] = {"n": float(len(rows))}
-    for key in ("extraction_exact", "no_invention", "flight_specific_ok", "disruption_ok",
+    for key in ("extraction_exact", "no_invention", "flight_specific_ok", "intent_ok", "disruption_ok",
                 "route_ok", "faithful", "security_ok", "error", "degraded"):
         metrics[key] = _rate(rows, key)
     for field in FLIGHT_FIELDS:

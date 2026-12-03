@@ -22,6 +22,8 @@ import pytest
 
 from sgida.tools.analytical_tools import (
     ANALYTICAL_TOOLS,
+    EXPLORATORY_TOOLS,
+    FLIGHT_TOOLS,
     get_cascade_risk_context,
     get_delay_by_hour,
     get_delay_by_month,
@@ -41,6 +43,12 @@ class TestAnalyticalToolsRegistry:
 
     def test_exports_exactly_eight_tools(self):
         assert len(ANALYTICAL_TOOLS) == 8
+
+    def test_split_by_intent_covers_all_tools(self):
+        # B11: la intención "general" solo ve las exploratorias.
+        assert [t.name for t in FLIGHT_TOOLS] == ["get_flight_historical_stats", "get_cascade_risk_context"]
+        assert len(EXPLORATORY_TOOLS) == 6
+        assert ANALYTICAL_TOOLS == EXPLORATORY_TOOLS + FLIGHT_TOOLS
 
     def test_all_tools_have_name_and_description(self):
         for tool in ANALYTICAL_TOOLS:

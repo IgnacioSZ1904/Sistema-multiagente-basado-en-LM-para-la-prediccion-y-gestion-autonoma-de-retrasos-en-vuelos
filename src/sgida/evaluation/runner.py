@@ -9,6 +9,9 @@ Etapas:
     por consulta con Groq.
   - `full`: el grafo completo (`stream_query`, el mismo que usa la API),
     solo con los casos marcados `"full": true`.
+  - `intent`: solo el clasificador de intención del supervisor (B11), con
+    todos los casos. Es una llamada LLM por consulta (la más barata), y
+    puntúa la intención y el vuelo que extrae.
 
 Cada resultado se añade a `evals/runs/<modelo>_<etapa>.jsonl` en cuanto
 termina, así que si se corta (cuota de Groq agotada, PC apagado) basta
@@ -28,7 +31,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from sgida.evaluation.dataset import EVALS_DIR
 
 RUNS_DIR = EVALS_DIR / "runs"
-STAGES = ("extraction", "full")
+STAGES = ("extraction", "full", "intent")
 
 # Límite gratuito de Groq por minuto (tokens). Se deja un 10 % de margen.
 GROQ_TPM = 8000
@@ -114,6 +117,15 @@ def run_extraction(query: str) -> dict[str, Any]:
     }
 
 
+def run_intent(query: str) -> dict[str, Any]:
+    """Solo el clasificador de intención (B11). Los errores se propagan para ver los límites de Groq."""
+    from sgida.agents.intent_classifier import classify_intent
+
+    result = classify_intent(query, raise_errors=True)
+    state = {"intent": result.intent, "flight_context": result.flight_context} if result else {}
+    return {"path": ["supervisor"], "final_response": "", "state": state, "degraded": False}
+
+
 def run_full(query: str) -> dict[str, Any]:
     """El grafo completo, registrando la ruta de nodos."""
     from sgida.graph.supervisor import stream_query
@@ -136,7 +148,7 @@ def run_full(query: str) -> dict[str, Any]:
 def execute_case(case: dict[str, Any], stage: str, counter: TokenCounter,
                  executor: Callable[[str], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Ejecuta un caso y devuelve su registro (nunca lanza: los fallos quedan en `error`)."""
-    executor = executor or (run_full if stage == "full" else run_extraction)
+    executor = executor or {"full": run_full, "intent": run_intent}.get(stage, run_extraction)
     counter.reset()
     start = time.perf_counter()
     error = None
@@ -151,6 +163,7 @@ def execute_case(case: dict[str, Any], stage: str, counter: TokenCounter,
     return {
         "id": case["id"],
         "stage": stage,
+        "intent": state.get("intent"),
         "flight_context": state.get("flight_context"),
         "is_disruption": prediction.get("is_disruption") if prediction else None,
         "path": out["path"],
@@ -174,6 +187,11 @@ def pause_for_rate_limit(tokens: int, elapsed_s: float, tpm: int = GROQ_TPM) -> 
     return max(0.0, round(needed - elapsed_s, 1))
 
 
+def select_cases(cases: list[dict[str, Any]], stage: str) -> list[dict[str, Any]]:
+    """Casos de una etapa: `full` solo los marcados `"full": true`; el resto, todos."""
+    return [c for c in cases if stage != "full" or c.get("full")]
+
+
 def run_stage(
     cases: list[dict[str, Any]],
     *,
@@ -193,7 +211,7 @@ def run_stage(
     """
     if stage not in STAGES:
         raise ValueError(f"Etapa desconocida: {stage}")
-    selected = [c for c in cases if stage == "extraction" or c.get("full")]
+    selected = select_cases(cases, stage)
     done = {r["id"] for r in load_records(out_path)}
     pending = [c for c in selected if c["id"] not in done]
     if limit is not None:

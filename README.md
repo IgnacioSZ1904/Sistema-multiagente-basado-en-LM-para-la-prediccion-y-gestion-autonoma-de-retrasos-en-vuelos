@@ -12,7 +12,7 @@ El sistema analiza el histórico de vuelos, predice retrasos y su impacto sobre 
 
 El núcleo es un grafo de agentes (LangGraph) coordinados por un supervisor determinista:
 
-- **Supervisor** (`src/sgida/graph/supervisor.py`): decide a qué agente salta el flujo en cada paso. Es 100% determinista (sin LLM) — las reglas de routing dependen solo de qué campos del estado ya están rellenos.
+- **Supervisor** (`src/sgida/graph/supervisor.py`): decide a qué agente salta el flujo en cada paso. Es híbrido (B11): en la primera pasada una llamada LLM clasifica la consulta (`general`, `vuelo` o `fuera_de_dominio`) y extrae el vuelo si lo hay; después, reglas deterministas validan cada salto según qué campos del estado ya están rellenos. Con un vuelo completo el analítico consulta su histórico directamente, sin bucle ReAct; con una consulta general solo ve las tools exploratorias; y una consulta fuera de dominio recibe una respuesta fija sin pasar por el LLM. Si el clasificador falla, o con `SUPERVISOR_MODE=deterministic` en `.env`, el supervisor funciona solo con reglas, como antes de B11.
 - **Agente Analítico** (`src/sgida/agents/analytical_agent.py`): procesa el histórico de vuelos (DuckDB) para detectar patrones de retraso (rutas, aeropuertos, franjas horarias, causas) y, ante una consulta de vuelo concreto, calcula estadísticas históricas y predice el retraso esperado y su impacto en operaciones conectadas (cascade risk). La predicción usa un modelo de gradient boosting ya entrenado y publicado en el repositorio (`models/delay_model.joblib`, elegido entre cinco familias comparadas con MLflow), con un heurístico SQL como respaldo automático si el modelo no está o la ruta no tiene historial — ver `docs/model_card.md` y `docs/features/B7-comparacion-modelos-mlflow/`. Devuelve siempre JSON estructurado, nunca lenguaje natural.
 - **Agente de Gestión de Disrupciones** (`src/sgida/agents/disruption_agent.py`): ante una disrupción detectada, evalúa alternativas de reasignación según un criterio configurable (minimizar pasajeros afectados o coste operativo) y propone acciones concretas.
 - **Agente de Comunicación** (`src/sgida/agents/communication_agent.py`): traduce las decisiones del sistema a lenguaje natural para el operador, y redacta (sin enviar) borradores de notificación para operador y pasajeros afectados.
@@ -150,6 +150,7 @@ uv run sgida-eval gold                                              # is_disrupt
 uv run sgida-eval run --model openai/gpt-oss-120b --stage extraction  # solo el agente analítico (50 consultas)
 uv run sgida-eval run --model openai/gpt-oss-120b --stage full        # grafo completo (20 consultas)
 uv run sgida-eval run --model qwen3:1.7b --provider ollama --stage full
+uv run sgida-eval run --model openai/gpt-oss-120b --stage intent     # solo el clasificador del supervisor (50 consultas)
 uv run sgida-eval report                                            # escribe docs/evaluacion.md
 ```
 
@@ -158,6 +159,8 @@ uv run sgida-eval report                                            # escribe do
 Opciones de `run`:
 - `--tag b15`: guarda los resultados en `<modelo>@b15_<etapa>.jsonl` para comparar versiones del código sin pisar los runs anteriores.
 - `--dataset formatos`: usa los 15 casos de `evals/dataset_formatos.jsonl`, con códigos IATA, nombres comerciales y horas como «11 PM».
+
+La etapa `intent` (B11) mide si el supervisor clasifica bien cada consulta (columna «Intención» del informe) y el vuelo que extrae, con una sola llamada LLM por consulta.
 
 ### 8. Normalización de las entradas de las tools
 

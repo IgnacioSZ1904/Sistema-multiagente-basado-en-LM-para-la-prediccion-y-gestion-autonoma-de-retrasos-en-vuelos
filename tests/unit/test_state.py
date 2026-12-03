@@ -41,6 +41,7 @@ class TestInitialState:
     def test_initial_state_optional_fields_are_none(self):
         state = initial_state("consulta de prueba")
         assert state["flight_context"] is None
+        assert state["intent"] is None
         assert state["analytics_result"] is None
         assert state["delay_prediction"] is None
         assert state["disruption_proposal"] is None

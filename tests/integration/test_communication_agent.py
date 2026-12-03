@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 from sgida.agents.communication_agent import (
     EMPTY_RESPONSE_FALLBACK,
+    OUT_OF_DOMAIN_RESPONSE,
     CommunicationOutput,
     communication_agent,
 )
@@ -199,6 +200,18 @@ class TestCommunicationAgentErrorHandling:
         result = communication_agent(_copy_state(state_with_exploratory_result))
 
         assert result["final_response"] == EMPTY_RESPONSE_FALLBACK
+
+    @patch("sgida.agents.communication_agent.get_llm")
+    def test_out_of_domain_returns_fixed_text_without_llm(self, mock_get_llm, state_fresh):
+        # B11 (D6): fuera de dominio -> texto fijo, sin LLM ni borradores.
+        state = _copy_state(state_fresh)
+        state["intent"] = "fuera_de_dominio"
+
+        result = communication_agent(state)
+
+        mock_get_llm.assert_not_called()
+        assert result["final_response"] == OUT_OF_DOMAIN_RESPONSE
+        assert result["draft_notifications"] == []
 
     def test_empty_state_does_not_crash_context_builder(self, state_fresh):
         # No debe lanzar excepción solo por construir el bloque de contexto,

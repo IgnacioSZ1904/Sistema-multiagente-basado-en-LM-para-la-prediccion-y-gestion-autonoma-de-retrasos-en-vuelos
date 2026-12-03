@@ -127,7 +127,7 @@ def _skip_if_no_db(request, db_available):
 # Ollama simulado por defecto
 # ---------------------------------------------------------------------------
 
-_AGENT_MODULES = ("analytical_agent", "disruption_agent", "communication_agent")
+_AGENT_MODULES = ("analytical_agent", "disruption_agent", "communication_agent", "intent_classifier")
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +151,16 @@ def _llm_available_by_default(request, monkeypatch):
     for module in _AGENT_MODULES:
         monkeypatch.setattr(f"sgida.agents.{module}.unavailable_reason", lambda: None)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_supervisor_by_default(monkeypatch):
+    """
+    Los tests anteriores a B11 simulan solo el LLM de cada agente y esperan
+    que el supervisor no llame a ninguno. Por defecto se usa el modo
+    determinista; los tests del supervisor híbrido ponen "llm".
+    """
+    monkeypatch.setattr(Settings, "SUPERVISOR_MODE", "deterministic")
 
 
 # ---------------------------------------------------------------------------

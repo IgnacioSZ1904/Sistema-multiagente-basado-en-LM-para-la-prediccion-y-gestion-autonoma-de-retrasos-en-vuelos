@@ -9,6 +9,7 @@ con la base de datos, el modelo ML y la clave de Groq; nunca en CI.
     uv run sgida-eval run --model qwen3:1.7b --provider ollama --stage full
     uv run sgida-eval run --model qwen3:1.7b --provider ollama --stage extraction --tag b15
     uv run sgida-eval run --model qwen3:1.7b --provider ollama --stage extraction --dataset formatos
+    uv run sgida-eval run --model openai/gpt-oss-120b --stage intent --tag b11
     uv run sgida-eval report
 
 `--tag` separa los resultados de otra versión del código (fichero
@@ -34,7 +35,7 @@ from sgida.evaluation.dataset import (
     save_gold,
 )
 from sgida.evaluation.report import build_report, summary_metrics, write_report
-from sgida.evaluation.runner import STAGES, run_path, run_stage
+from sgida.evaluation.runner import STAGES, run_path, run_stage, select_cases
 from sgida.evaluation.scoring import FLIGHT_FIELDS
 
 EXPERIMENT = "sgida-eval"
@@ -99,7 +100,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     cases = load_named(args.dataset)
     if not load_gold():
         print("Aviso: no hay gold (evals/gold.json); ejecuta antes `sgida-eval gold`.")
-    selected = [c for c in cases if args.stage == "extraction" or c.get("full")]
+    selected = select_cases(cases, args.stage)
     out_path = run_path(args.model, args.stage, tag=_run_tag(args))
     print(f"Resultados en {out_path}")
     records = run_stage(cases, model=args.model, provider=args.provider, stage=args.stage,

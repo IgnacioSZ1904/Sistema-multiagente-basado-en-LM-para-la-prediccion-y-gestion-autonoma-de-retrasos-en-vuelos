@@ -7,22 +7,26 @@ El supervisor es un nodo más del grafo, igual que los agentes
 especializados, pero con una responsabilidad distinta: no produce
 resultados de dominio, decide el routing.
 
-Diseño 100% determinista (decisión documentada en la memoria del TFG,
-evolutivo `revision-supervisor`): el supervisor solía consultar un LLM
-para decidir el primer salto de cada consulta. Al auditar el sistema
-se comprobó que esa decisión es matemáticamente redundante: en la
-primera iteración, `initial_state()` garantiza que `analytics_result`
-y `delay_prediction` están vacíos, así que la única regla de routing
-que puede aplicar es "ir a `analytical_agent`" — exactamente la misma
-que ya decide `src/sgida/graph/router.py::safe_next_node` de forma determinista.
-El LLM nunca podía decidir algo distinto; solo añadía una llamada
-completa de latencia y un punto de fallo más. Se elimina, siguiendo el
-mismo patrón ya aplicado a los tres agentes especializados (sustituir
-juicio de LLM por código determinista cuando el LLM no aporta valor
-real).
+Diseño híbrido (evolutivo B11-supervisor-hibrido):
 
-`src/sgida/graph/router.py::safe_next_node` es ahora la ÚNICA fuente de verdad
-del routing.
+- **Primer salto, con LLM** (`SUPERVISOR_MODE="llm"`): el clasificador
+  (`sgida.agents.intent_classifier`) lee la consulta y devuelve su
+  intención ("general" / "vuelo" / "fuera_de_dominio") y, si es un vuelo,
+  sus datos ya normalizados. La intención se traduce en un nodo
+  (`router.intent_to_node`) y `safe_next_node` lo valida.
+- **Saltos siguientes, deterministas**: dependen de los datos que dejan
+  los agentes (`is_disruption`, `final_response`, `error`), y para eso
+  las reglas de `safe_next_node` son exactas.
+
+Historia: el supervisor original consultaba un LLM que solo podía elegir
+"analytical_agent", porque no tenía nada que decidir (evolutivo
+`revision-supervisor`), y se eliminó. Con llama3.1 en CPU, darle una
+decisión real costaba minutos por consulta (D1-A). B10 mostró que con
+Groq la clasificación es fiable y cuesta unos 2 s, así que B11 le da al
+supervisor una decisión real: qué hace falta para esta consulta.
+
+Si el clasificador falla o `SUPERVISOR_MODE="deterministic"`, la
+intención queda en None y el grafo sigue el flujo determinista de antes.
 """
 
 from __future__ import annotations
@@ -35,9 +39,10 @@ from langgraph.graph import END, StateGraph
 from sgida.agents.analytical_agent import analytical_agent
 from sgida.agents.communication_agent import communication_agent
 from sgida.agents.disruption_agent import disruption_agent
+from sgida.agents.intent_classifier import classify_intent
 from sgida.config.logging_config import get_logger
 from sgida.config.settings import Settings
-from sgida.graph.router import END_NODE, safe_next_node
+from sgida.graph.router import END_NODE, intent_to_node, safe_next_node
 from sgida.graph.state import SGIDAState, initial_state
 
 logger = get_logger("supervisor")
@@ -61,21 +66,43 @@ def _graph_config() -> dict[str, Any]:
 # Nodo del supervisor
 # ---------------------------------------------------------------------------
 
+def _should_classify(state: SGIDAState) -> bool:
+    """Solo en la primera pasada, con el modo LLM y sin un vuelo ya dado."""
+    return (
+        Settings.SUPERVISOR_MODE == "llm"
+        and state["iteration"] == 0
+        and state.get("intent") is None
+        and not state.get("flight_context")
+    )
+
+
 def supervisor(state: SGIDAState) -> dict:
     """
-    Nodo LangGraph del supervisor. Enteramente determinista: delega en
-    `safe_next_node`, que ya aplica las reglas de negocio (qué agente
-    sigue según lo que haya en el estado) y las salvaguardas (límite de
-    iteraciones, nombres de nodo inválidos, no repetir un agente ya
-    completado).
+    Nodo LangGraph del supervisor.
+
+    En la primera pasada (modo "llm") clasifica la intención y propone el
+    primer agente; en las demás, o si el clasificador falla, la decisión
+    es "" y `safe_next_node` aplica sus reglas deterministas. En todos los
+    casos `safe_next_node` valida la decisión y aplica las salvaguardas
+    (límite de iteraciones, nodo inválido, no repetir un agente).
     """
-    next_agent = safe_next_node(state, "")
+    update: dict[str, Any] = {}
+    decision = ""
+    if _should_classify(state):
+        result = classify_intent(state["user_query"])
+        if result is not None:
+            update["intent"] = result.intent
+            if result.flight_context:
+                update["flight_context"] = result.flight_context
+            decision = intent_to_node(result.intent)
+
+    next_agent = safe_next_node(cast(SGIDAState, {**state, **update}), decision)
     iteration = state["iteration"] + 1
-    logger.info("Supervisor -> %s (iteracion %d)", next_agent, iteration)
-    return {
-        "next_agent": next_agent,
-        "iteration": iteration,
-    }
+    logger.info(
+        "Supervisor -> %s (iteracion %d%s)", next_agent, iteration,
+        f", intención {update['intent']}" if "intent" in update else "",
+    )
+    return {**update, "next_agent": next_agent, "iteration": iteration}
 
 
 def _route_from_supervisor(state: SGIDAState) -> str:
