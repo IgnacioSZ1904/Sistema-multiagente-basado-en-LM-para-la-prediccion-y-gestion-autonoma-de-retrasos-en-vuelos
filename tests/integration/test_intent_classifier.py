@@ -104,3 +104,24 @@ def test_raise_errors_propaga_el_error_para_el_eval():
     # La etapa `intent` del eval necesita ver los 429 de Groq para reintentar.
     with pytest.raises(RuntimeError, match="429"):
         _classify("consulta", error=RuntimeError("429"), raise_errors=True)
+
+
+def test_mes_que_no_coincide_con_la_consulta_descarta_el_vuelo():
+    # qwen en la etapa intent: «12 ago» → mes 12. Sin flight_context, el
+    # analítico lo resuelve con su ReAct en vez de ir por la ruta directa.
+    result = _classify(
+        "Southwest de Chicago a Phoenix el 12 ago a las 12:00",
+        IntentOutput(intent="vuelo", airline="WN", origin="Chicago, IL", destination="Phoenix, AZ",
+                     month="12", scheduled_dep="12:00"),
+    )
+    assert result.intent == "vuelo" and result.flight_context is None
+    assert any("descartado" in n for n in result.notes)
+
+
+def test_mes_correcto_con_nombre_se_acepta():
+    result = _classify(
+        "Southwest de Chicago a Phoenix el 12 ago a las 12:00",
+        IntentOutput(intent="vuelo", airline="WN", origin="Chicago, IL", destination="Phoenix, AZ",
+                     month="8", scheduled_dep="12:00"),
+    )
+    assert result.flight_context["month"] == 8

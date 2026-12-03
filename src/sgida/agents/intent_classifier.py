@@ -32,7 +32,12 @@ from sgida.config.logging_config import get_logger
 from sgida.config.llm import get_tool_llm, invoke_structured, unavailable_reason
 from sgida.graph.state import FlightContext
 from sgida.prompts.intent_prompt import INTENT_SYSTEM_PROMPT
-from sgida.tools.normalization import NormalizationError, normalize_tool_args, parse_time
+from sgida.tools.normalization import (
+    NormalizationError,
+    months_named,
+    normalize_tool_args,
+    parse_time,
+)
 
 logger = get_logger("intent_classifier")
 
@@ -83,6 +88,12 @@ def _build_flight_context(output: IntentOutput, query: str, notes: list[str]) ->
         return None
     notes.extend(changes)
     if any(normalized.get(f) in (None, "") for f in _FLIGHT_FIELDS):
+        return None
+    named = months_named(query)
+    if named and int(normalized["month"]) not in named:
+        # El LLM leyó mal la fecha («12 ago» → 12). Sin flight_context, el
+        # analítico lo resuelve con su ReAct en vez de ir por la ruta directa.
+        notes.append(f"mes {normalized['month']} descartado: la consulta nombra {sorted(named)}")
         return None
     return FlightContext(
         airline=normalized["airline"],

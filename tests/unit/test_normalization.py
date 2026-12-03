@@ -266,3 +266,18 @@ def test_normalize_tool_args_cascade(_catalogs):
 
 def test_normalize_tool_args_otras_tools_sin_cambios():
     assert normalization.normalize_tool_args("get_top_delay_airports", {"limit": 5}, "x") == ({"limit": 5}, [])
+
+
+@pytest.mark.parametrize("text,months", [
+    ("WN HOU-DAL 12 ago 2023 salida 19:00", {8}),
+    ("el 1 de abril de 2023", {4}),
+    ("April 3 2023, 8:00 PM", {4}),
+    ("salida el 15 mar a las 10:00", {3}),
+    ("This flight may be delayed", set()),   # «may» sin número no es mes
+    ("vuelo del 14/03/2023", set()),          # fechas numéricas: no cuentan
+    ("¿Qué tal la puntualidad de Delta en marzo?", {3}),
+])
+def test_months_named(text, months):
+    # B11: meses que nombra la consulta, para validar el del clasificador.
+    from sgida.tools.normalization import months_named
+    assert months_named(text) == months

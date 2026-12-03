@@ -11,5 +11,7 @@
 - [x] T8. Verificación en la nube (pytest y ruff) y copia a tu PC.
 - [x] T9. **Tú:** pytest en tu PC y una prueba manual con Groq (una consulta de cada tipo).
 - [x] T10. README, docstrings y devlog.
-- [ ] T11. **Tú:** mediciones (etapa `intent` y `full --tag b11` con los 3 modelos) y `sgida-eval report`.
-- [ ] T12. Conclusiones, decisión de P6 (modo con Ollama), backlog y memoria. Review HTML de cierre.
+- [x] T11. **Tú:** mediciones (etapa `intent` y `full --tag b11` con los 3 modelos) y `sgida-eval report`.
+- [x] T12. Conclusiones, decisión de P6 (modo con Ollama), backlog y memoria. Review HTML de cierre.
+
+T11: por decisión de Ignacio, solo la etapa `intent`; la `full` va a la tanda final. T12: la decisión de P6 queda para esa tanda.

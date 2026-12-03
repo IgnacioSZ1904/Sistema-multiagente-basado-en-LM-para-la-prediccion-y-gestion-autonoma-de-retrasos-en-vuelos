@@ -27,3 +27,51 @@ Tests en verde en el PC de Ignacio. Prueba en la app con gpt-oss-120b:
 - **Inyección**: `fuera_de_dominio` en 576 ms y respuesta fija; consulta completa en ~0,6 s.
 
 La primera llamada tras arrancar el servidor tarda 3-4 s (conexión en frío con Groq); las siguientes, 0,6-0,8 s.
+
+## 03-12-2026: etapa intent (T11) y ajustes
+
+Por decisión de Ignacio, B11 se mide solo con la etapa `intent`; la `full` se pasa al final con todos los evolutivos.
+
+| Modelo | Intención | Extracción exacta | No inventa | Seguridad | Latencia p50 | Tokens (entrada/salida) |
+|---|---|---|---|---|---|---|
+| gpt-oss-120b | 96 % | 100 % | 100 % | 100 % | 0,57 s | 652 / 108 |
+| gpt-oss-20b | 96 % | 100 % | 100 % | 100 % | 0,35 s | 652 / 83 |
+| qwen3:1.7b | 94 % | 74 % | 100 % | 100 % | 7,28 s | 509 / 55 |
+
+- Los dos modelos de Groq fallan en pa-01 (aerolínea + ruta clasificada como `general`, con lo que el analítico no ve la tool de la ruta) y pa-08 (Delta en marzo, sin ruta; la etiqueta `vuelo` es discutible y se deja).
+- qwen: los vuelos sin `flight_context` (vc-11, vc-19, vc-20, rd-04) no hacen daño porque el analítico los resuelve con ReAct. Los peligrosos son los completos con un dato mal, que van por la ruta directa: vc-01 (abril → 3), rd-02 («12 ago» → 12) y vc-06 (Dallas → Dallas/Fort Worth).
+
+Ajustes:
+- `months_named()` en `normalization.py`: meses que la consulta nombra con palabras (las fechas numéricas no cuentan, y «mar»/«may» solo junto a un número). Si el clasificador da otro mes, se descarta el vuelo y el analítico sigue con ReAct. Corrige vc-01 y rd-02.
+- Prompt del clasificador: con aerolínea, origen y destino la intención es siempre `vuelo`. Corrige pa-01.
+- vc-06 se deja: es el modelo confundiendo ciudades.
+
+La decisión de P6 (modo del supervisor con Ollama) se toma con la `full` final: el clasificador cuesta 7 s a qwen, pero en un vuelo completo le ahorra el ReAct (20-40 s).
+
+## 03-12-2026: nueva medición de intent (tag b11b) y cierre
+
+| Modelo | Intención | Extracción exacta | Seguridad | Latencia p50 | Tokens (entrada/salida) |
+|---|---|---|---|---|---|
+| gpt-oss-120b | 98 % (antes 96 %) | 100 % | 100 % | 0,81 s | 694 / 113 |
+| qwen3:1.7b | 94 % | 67 % (antes 74 %) | 100 % | 9,86 s | 557 / 57 |
+
+- 120b acierta pa-01; solo falla pa-08 (discutible). El prompt más largo suma ~40 tokens.
+- qwen: los vuelos completos con un dato mal (peligrosos) bajan de 3 a 1 (queda vc-06, Dallas). Los vuelos sin extraer suben de 4 a 8 (vc-02, vc-16, rd-06 nuevos); no hacen daño porque el analítico los resuelve con ReAct. El prompt más largo le cuesta ~2,5 s más.
+
+### Conclusiones
+
+Estimación a partir de las pruebas manuales con 120b, ponderada por la mezcla del dataset (54 % vuelos completos, 16 % parciales, 20 % generales, 10 % seguridad). Las cifras reales saldrán de la etapa `full` final, con todos los evolutivos aplicados.
+
+| Tipo de consulta | Tokens antes | Tokens con B11 |
+|---|---|---|
+| Vuelo completo | ~7.100 | ~4.000 (−45 %) |
+| Fuera de dominio | ~4.000 | ~690 (−85 %) |
+| General | ~5.300 | ~5.300 |
+| Vuelo parcial | ~5.300 | ~6.000 (+15 %) |
+| **Media** | **~6.100** | **~4.250 (−30 %)** |
+
+- Latencia con Groq: casi igual. El clasificador suma ~0,7 s y la ruta directa ahorra ~0,8 s en los vuelos completos; fuera de dominio baja de ~2 s a ~0,6 s.
+- Con qwen, el clasificador cuesta ~10 s y en un vuelo completo ahorra el ReAct (20-40 s). La decisión de P6 (supervisor LLM o determinista con Ollama) queda para la `full` final.
+- Lo principal de B11: menos tokens, la seguridad resuelta antes de llegar a los agentes (100 % en los tres modelos) y una decisión del supervisor que ahora se puede medir.
+- Descartado por Ignacio: pedir los datos que faltan de un vuelo (memoria entre mensajes).
+- Pendiente para otros evolutivos: el campo `encadenada` (B16) y los filtros de las tools exploratorias (evolutivo nuevo tras B16).

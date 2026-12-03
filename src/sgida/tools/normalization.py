@@ -327,6 +327,31 @@ def grounded_in_query(text: str, field: str) -> bool:
     return bool(pattern.search(plain))
 
 
+# Abreviaturas que también son palabras corrientes («mar», «may»): solo
+# cuentan como mes junto a un número («15 mar», «May 3»).
+_AMBIGUOUS_MONTHS = {"mar", "may"}
+_MONTH_WORD_RE = re.compile(rf"\b({_MONTH_WORDS})\b")
+
+
+def months_named(text: str) -> set[int]:
+    """
+    Meses que la consulta nombra con palabras («abril», «12 ago», «July»).
+    Las fechas solo numéricas («3/4») no cuentan: el orden día/mes es ambiguo.
+    Lo usa el clasificador de intención (B11) para descartar un mes que no
+    coincide con el de la consulta.
+    """
+    plain = _key(text or "")
+    found: set[int] = set()
+    for match in _MONTH_WORD_RE.finditer(plain):
+        word = match.group(1)
+        if word in _AMBIGUOUS_MONTHS:
+            around = plain[max(0, match.start() - 4):match.end() + 4]
+            if not re.search(r"\d", around):
+                continue
+        found.add(_MONTHS[word])
+    return found
+
+
 # ---------------------------------------------------------------------------
 # Punto de entrada: argumentos de una tool
 # ---------------------------------------------------------------------------
